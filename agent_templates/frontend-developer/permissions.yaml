@@ -1,0 +1,22 @@
+apiVersion: agentos/package/v1alpha1
+kind: PermissionDeclaration
+# The MOST this agent may ever be granted. The effective grant for a session is
+# the intersection of this declaration with the user's role, project and task
+# policies. Anything not listed here is denied.
+filesystem:
+  read: [workspace]            # the task's worktree
+  write: [task_write_paths]    # only the paths the approved task grants
+  delete: [task_write_paths]
+shell:
+  exec: true
+  denied_commands: ["git *", "ssh *", "scp *", "curl *", "wget *", "docker *", "sudo *"]
+network:
+  egress: []                   # nothing beyond the model gateway by default
+  optional_egress:             # may be requested; each needs user approval
+    - domain: registry.npmjs.org
+      reason: Install JavaScript dependencies already declared in package.json
+devices: []
+docker: false
+host_commands: false
+secrets: []
+approval_required: [dependency.add]

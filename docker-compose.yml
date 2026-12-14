@@ -1,0 +1,30 @@
+# AgentOS local infrastructure.
+#
+# Phase 1 provides only the PostgreSQL database. The AgentOS backend runs on the
+# host (it needs git and Docker access that agent containers must never have).
+# See docs/development/LOCAL_SETUP.md.
+name: agentos
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agentos}
+      POSTGRES_DB: ${POSTGRES_DB:-agentos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (run scripts/init-env.sh)}
+    ports:
+      # Published on the loopback interface only. Never 0.0.0.0.
+      - "127.0.0.1:${AGENTOS_DB_PORT:-55432}:5432"
+    volumes:
+      # PostgreSQL 18+ images keep data under /var/lib/postgresql/<major>/docker.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

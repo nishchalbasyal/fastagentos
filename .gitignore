@@ -1,0 +1,33 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Database backups contain private project data
+backups/
+*.dump
+*.dump.partial
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+
+# Node / frontend
+node_modules/
+dist/
+playwright-report/
+test-results/
+
+# Plan-execution scratch (superpowers)
+.superpowers/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

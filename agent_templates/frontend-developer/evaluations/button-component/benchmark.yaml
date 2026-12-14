@@ -1,0 +1,30 @@
+apiVersion: agentos/package/v1alpha1
+kind: EvaluationBenchmark
+name: button-component
+description: Implement an accessible Button component in a minimal React + TypeScript project.
+fixture: fixture/
+task:
+  title: Add an accessible Button component
+  description: >-
+    Create src/components/Button.tsx exporting a Button component with
+    "primary" and "secondary" variants, a disabled state and support for an
+    icon-only form, and use it in src/App.tsx.
+  acceptance_criteria:
+    - src/components/Button.tsx exports a Button component typed with TypeScript props.
+    - Button renders a native <button> element and forwards onClick and disabled.
+    - Icon-only usage requires an accessible name (aria-label) at the type level.
+    - Focus is visible (a focus-visible style is present).
+    - App.tsx renders at least one Button.
+  write_paths: [src]
+checks:
+  - name: component_exists
+    command: test -f src/components/Button.tsx
+  - name: native_button
+    command: grep -q "<button" src/components/Button.tsx
+  - name: typecheck
+    command: npm install --no-audit --no-fund && npx tsc --noEmit
+    egress: [registry.npmjs.org]
+review: true          # also judged by the Feedback Agent against the acceptance criteria
+scoring:
+  pass: all checks pass and every criterion is met in review
+budget_usd: 1.00

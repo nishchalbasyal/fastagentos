@@ -1,7 +1,7 @@
 # Next Phase Handoff: Phase 2, Milestone M2.1
 
 - **Written:** 2026-12-14, at the end of Phase 1.
-- **Next action:** start **M2.1 Foundation** ([DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md)).
+- **Next action:** execute the **M2.1 Foundation** plan, [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md) (written 2026-12-14, not started; no code exists yet). It turns §3 below into 8 test-first tasks. **Execute it subagent-driven** (owner's choice, 2026-12-14) with the `superpowers:subagent-driven-development` skill: a fresh implementer and a fresh reviewer per task.
 
 ## 1. Before changing anything
 
@@ -32,6 +32,8 @@
 - Private and community separation by construction ([ADR 0006](decisions/0006-private-and-community-experience-separation.md)). The package format with `CHECKSUMS` ([ADR 0007](decisions/0007-agent-package-format.md)). The Hub is separate and never executes ([ADR 0008](decisions/0008-community-distribution-via-hub.md)).
 
 ## 3. M2.1 Foundation: exact starting steps
+
+The step-by-step plan is [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md). Package versions were re-checked on PyPI on 2026-12-14 (unchanged; `hatchling` 1.33.0 and `import-linter` 2.17 chosen). The `events` trigger design and the import-linter contract syntax were probed on 2026-12-14. Follow the plan; this section is the summary.
 
 **Prerequisites: done (2026-12-14).** `uv` 0.13.15 was installed with Homebrew, and Python 3.13.18 with `uv python install 3.13`. The host default Python stays 3.15.2; always use the uv-managed 3.13. Phase 1 is committed on `main`.
 
@@ -89,7 +91,7 @@ docker compose up -d --wait
 
 These are listed in [IMPLEMENTATION_STATUS.md §7](IMPLEMENTATION_STATUS.md#7-open-decisions-owner):
 1. ~~Approve installing `uv`~~: done.
-2. ~~Commit Phase 1~~: done (one local commit; set a git author identity before the next one).
+2. ~~Commit Phase 1~~: done (one local commit). A git author identity is now configured (checked 2026-12-14).
 3. The final product name.
 4. The legal review of the SDK's terms before any distribution.
 

@@ -5,7 +5,7 @@ This document is the **source of truth** for what exists. Every claim below is b
 - **Last updated:** 2026-12-14
 - **Phase:** 1 (architecture and foundation): **complete**
 - **Phase 2:** not started
-- **Next milestone:** M2.1 Foundation ([NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md))
+- **Next milestone:** M2.1 Foundation ([NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md)); plan: [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md), not started
 
 ## 1. Current state in one paragraph
 
@@ -83,8 +83,8 @@ The folders `apps/web/`, `backend/`, `database/migrations/` and `tests/` contain
 | `docs/*.md` (15) | Architecture documents: the 11 required + `README.md`, `CORE_PILLARS.md`, `ISOLATION_ARCHITECTURE.md`, `RESOURCE_AND_DEVICE_MANAGEMENT.md` |
 | `docs/decisions/` | ADRs 0001–0011 + index |
 | `docs/development/LOCAL_SETUP.md` | Local setup guide |
-| `docs/design/` | Owner's screen designs: 5 notes, 3 images saved (project workspace, import dialog, run activity). The Workforce, Agent library, Resources and limits-dialog images were shared in chat only and are described in text. |
-| `docs/superpowers/specs/`, `docs/superpowers/plans/` | Phase 1 design and plan |
+| `docs/design/` | Owner's screen designs: 7 notes, 3 images saved (project workspace, import dialog, run activity). The Workforce, Agent library, Resources, limits-dialog, New project and Agent details images were shared in chat only and are described in text. |
+| `docs/superpowers/specs/`, `docs/superpowers/plans/` | Phase 1 design and plan; the M2.1 plan |
 | `agent_templates/frontend-developer/` | Reference package (13 files incl. `CHECKSUMS`) |
 | `apps/web/`, `backend/`, `database/migrations/`, `tests/`, `agent_templates/` | README placeholders describing planned contents |
 
@@ -164,7 +164,7 @@ Implementation decisions made during Phase 1:
 - **Container isolation is not VM isolation.** Data sent to the model is bounded only by the egress allowlist. Agents can damage files inside their write scope. `fs.execute` and `fs.delete` cannot be separated from write on bind mounts. See [ISOLATION_ARCHITECTURE.md §12](ISOLATION_ARCHITECTURE.md#12-security-limitations).
 - **Linux untested.** The gateway binding and `host.docker.internal` behave differently on Linux. Only macOS with Docker Desktop was probed.
 - **Name collision and terms:** see open decisions 3 and 4.
-- **Git author identity** is not configured on this machine. The Phase 1 commit set the author with per-command options (`git -c user.name=… -c user.email=…`) and did not change any git configuration. Set `git config user.name` / `user.email` (or a GitHub no-reply address) before the next commit.
+- **Git author identity:** configured on this machine (checked 2026-12-14). The Phase 1 commit had set the author with per-command options.
 - **Small issues deferred from the final review:**
   - `db-backup.sh` leaves a `.partial` file (mode 600, git-ignored) if `pg_dump` fails partway.
   - The `init_env` check's `stat -f %Lp || stat -c %a` fails falsely on GNU/Linux.
@@ -242,4 +242,4 @@ Control run (earlier the same day): the internet check on Docker's default bridg
 
 ## 11. Next milestone
 
-**M2.1 Foundation.** Exact steps and acceptance criteria are in [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m21-foundation-exact-starting-steps). Its prerequisites (uv, Python 3.13, a first commit) are done.
+**M2.1 Foundation.** Exact steps and acceptance criteria are in [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m21-foundation-exact-starting-steps). The implementation plan is [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md). Its prerequisites (uv, Python 3.13, a first commit) are done. `bash scripts/verify-foundation.sh` was re-run on 2026-12-14 before planning: `ALL CHECKS PASSED`.

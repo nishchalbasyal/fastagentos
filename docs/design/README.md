@@ -10,7 +10,7 @@ The owner's screen designs, received 2026-12-14. Each screen has a note that map
 | Run activity panel | [RUN_ACTIVITY_PANEL.md](RUN_ACTIVITY_PANEL.md) | [run-activity-concept.png](run-activity-concept.png) |
 | Resources & devices, with the default limits dialog | [RESOURCES_SCREEN.md](RESOURCES_SCREEN.md) | not saved yet: `resources-concept.png`, `default-limits-dialog-concept.png` |
 | New project intake (dark mode) | [NEW_PROJECT_SCREEN.md](NEW_PROJECT_SCREEN.md) | not saved yet: `new-project-dark-concept.png` |
-| Agent details | not written: the image did not arrive | none |
+| Agent details (one specialist in one project: assignment, logs, grant, allocation) | [AGENT_DETAILS_SCREEN.md](AGENT_DETAILS_SCREEN.md) | not saved yet: `agent-details-concept.png` |
 
 ## Shared shell (all screens)
 
@@ -38,6 +38,7 @@ These are the ones that change what gets built. Details are in each note.
 10. **Letting a container reach a port on your Mac** (the design's QA request for `127.0.0.1:4173`). The architecture forbids this today. Recommendation: run the app under test inside the same container instead ([R3](RESOURCES_SCREEN.md#3-differences-from-the-current-documents)).
 
 11. **Greenfield projects:** starting a project with no repository, where AgentOS creates one ([N3](NEW_PROJECT_SCREEN.md#3-differences-from-the-current-documents)).
+12. **Agent details:** one execution log plus a separate events list, or one merged list ([G7](AGENT_DETAILS_SCREEN.md#3-differences-from-the-current-documents)); and whether "Manage resource limits" may restart a running agent with new limits (G10).
 
 Corrections the designs need (no decision required):
 - **Say that prompts and code context go to the model provider.** "Your workspace stays local" alone is misleading (N1). Required by the brief.
@@ -45,7 +46,8 @@ Corrections the designs need (no decision required):
 - **Mark the GPU "host only, not available to agents"** (R2).
 - **Treat default limits as ceilings, and show how many agents fit** (S1, S2).
 - **The browser uploads packages** to the local backend; it cannot pass a file path (I2).
-- **One workspace per task, not per role** (A4, R8).
+- **One workspace per task, not per role** (A4, R8, G4).
+- **Show what an agent can actually touch:** the workspace is read-only except the granted `write_paths`, and agents have no git ([G1, G3](AGENT_DETAILS_SCREEN.md#3-differences-from-the-current-documents)).
 
 Copy fixes that need no decision:
 - "model gateway only" instead of "no network" (D5, L3, S3);

@@ -24,6 +24,8 @@ class Settings(BaseSettings):
         env_file=".env",
         env_ignore_empty=True,
         extra="ignore",
+        populate_by_name=True,
+        case_sensitive=True,
     )
 
     postgres_user: str = Field("agentos", validation_alias="POSTGRES_USER")

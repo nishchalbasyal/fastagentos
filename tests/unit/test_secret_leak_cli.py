@@ -20,6 +20,9 @@ _VECTORS = [
     ("postgresql://u:SECRET@FRAGq7@db.example.com/db?sslmode=require", ("FRAGq7",)),
     ("postgresql://u:SECRET@FRAGq7/AGq7@db.example.com/db?sslmode=require", ("FRAGq7", "AGq7")),
     ("postgresql://u:SECRET@FRAGq7?x@db.example.com/db&sslmode=require", ("FRAGq7",)),
+    ("postgresql://u:SECRET@/db?host=FRAGq7@db.example.com&sslmode=require", ("FRAGq7",)),
+    ("postgresql://u:SECRET@/db?hostaddr=FRAGq7@203.0.113.7&sslmode=require", ("FRAGq7",)),
+    ("postgresql://us/er:SECRET@FRAGq7.example.com/db?sslmode=require", ("FRAGq7",)),
 ]
 _ALEMBIC = ["-c", str(_REPO_ROOT / "alembic.ini")]
 _COMMANDS = {

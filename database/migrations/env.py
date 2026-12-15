@@ -1,5 +1,7 @@
 """Alembic environment for AgentOS migrations."""
 
+from typing import Any
+
 from alembic import context
 from alembic.util import CommandError
 from sqlalchemy import create_engine
@@ -12,10 +14,10 @@ config = context.config
 target_metadata = Base.metadata
 
 
-def _database_url() -> str:
+def _database_url() -> Any:
     url = config.attributes.get("database_url")
     if url:
-        return str(url)
+        return url
     try:
         return load_settings().database_url()
     except ConfigurationError as exc:

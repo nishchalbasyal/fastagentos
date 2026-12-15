@@ -350,3 +350,99 @@ def test_repeated_strict_sslmodes_are_accepted(
     url = "postgresql+psycopg://u:p@db.example.com/db?sslmode=require&sslmode=verify-full"
     monkeypatch.setenv("AGENTOS_DATABASE_URL", url)
     assert Settings(_env_file=None).database_url() == url
+
+
+PLAIN_KEY_ERROR = "plain lowercase libpq keyword"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://u:p@203.0.113.7/db?sslmode=require&+sslmode=disable",
+        "postgresql://u:p@203.0.113.7/db?sslmode=require&sslmode%20=disable",
+        "postgresql://u:p@203.0.113.7/db?sslmode=require&%09sslmode=disable",
+        "postgresql://u:p@203.0.113.7/db?sslmode=require&application_name%3Dz%20sslmode=disable",
+        "postgresql://u:p@/db?host=/var/run/postgresql&+hostaddr=203.0.113.7",
+        "postgresql://u:p@/db?host=/var/run/postgresql&%20hostaddr=203.0.113.7",
+        "postgresql://u:p@/db?host=/var/run/postgresql&+service=SVCq7",
+        "postgresql://u:p@127.0.0.1/db?+hostaddr=203.0.113.7",
+        "postgresql://u:p@127.0.0.1/db?SSLMODE=disable",
+    ],
+)
+def test_query_keys_must_be_plain_libpq_keywords(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    message = _database_url_error(monkeypatch, url)
+    assert PLAIN_KEY_ERROR in message
+    for fragment in ("203.0.113.7", "SVCq7", "disable"):
+        assert fragment not in message
+
+
+@pytest.mark.parametrize("key", ["service", "servicefile"])
+@pytest.mark.parametrize(
+    "authority",
+    ["u:p?w@/db", "u?x:p@localhost/db", "u:p?w@/db"],
+)
+def test_service_is_found_after_a_raw_question_mark_in_the_credentials(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, key: str, authority: str
+) -> None:
+    sep = "&host=/var/run/postgresql" if authority.endswith("/db") else ""
+    message = _database_url_error(monkeypatch, f"postgresql://{authority}?{key}=SVCq7{sep}")
+    assert f"The {key} parameter is not allowed" in message
+    assert "SVCq7" not in message
+
+
+def test_password_in_the_database_name_is_rejected(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "postgresql://us/er:SECRETq7@db.example.com/db?sslmode=require"
+    message = _database_url_error(monkeypatch, url)
+    assert URL_ERROR in message
+    assert "SECRETq7" not in message
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "localhost/db",
+        "localhost/db?+hostaddr=203.0.113.7&x=",
+        "a?b",
+        "a#b",
+        "a@b",
+        "a,b",
+        "a b",
+        ",",
+    ],
+)
+def test_db_host_variable_cannot_inject_url_structure(
+    clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
+    monkeypatch.setenv("AGENTOS_DB_HOST", host)
+    with pytest.raises(ConfigurationError, match="AGENTOS_DB_HOST") as info:
+        load_settings()
+    assert "203.0.113.7" not in str(info.value)
+    assert host not in str(info.value)
+
+
+@pytest.mark.parametrize("host", ["::1", "fe80::1%eth0", "db.example.com", "127.0.0.1"])
+def test_db_host_variable_accepts_hosts_and_zone_ids(
+    clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
+    monkeypatch.setenv("AGENTOS_DB_HOST", host)
+    load_settings()
+
+
+def test_env_var_refusal_says_unset_them_for_several(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
+    monkeypatch.setenv("PGHOST", "x")
+    with pytest.raises(ConfigurationError, match="unset it"):
+        Settings(_env_file=None).database_url()
+    monkeypatch.setenv("PGSERVICE", "x")
+    with pytest.raises(ConfigurationError, match="unset them"):
+        Settings(_env_file=None).database_url()

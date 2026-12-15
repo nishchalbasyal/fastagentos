@@ -1,6 +1,7 @@
 """Runtime settings, read from the environment and an optional `.env` file."""
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote
@@ -15,6 +16,10 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 # libpq variables that can redirect the connection target; refused whatever their value.
 _LIBPQ_REDIRECT_ENV = ("PGHOST", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE")
 _STRICT_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
+_PLAIN_KEY = re.compile(r"[a-z_]+")
+# SQLAlchemy's own userinfo pattern (engine/url.py `_parse_url`).
+_USERINFO = re.compile(r"[^:/]*(?::[^@]*)?@")
+_DB_HOST_FORBIDDEN = re.compile(r"[/?#@,\s]")
 _DRIVER_SCHEME = "postgresql+psycopg"
 _ACCEPTED_SCHEMES = ("postgresql", "postgres", _DRIVER_SCHEME)
 
@@ -41,6 +46,13 @@ class Settings(BaseSettings):
     home: Path = Field(default_factory=_default_home, validation_alias="AGENTOS_HOME")
     api_port: int = Field(58780, ge=1, le=65535, validation_alias="AGENTOS_API_PORT")
     gateway_port: int = Field(58787, ge=1, le=65535, validation_alias="AGENTOS_GATEWAY_PORT")
+
+    @field_validator("db_host")
+    @classmethod
+    def _check_db_host(cls, value: str) -> str:
+        if _DB_HOST_FORBIDDEN.search(value):
+            raise ValueError("invalid host")
+        return value
 
     @field_validator("home")
     @classmethod
@@ -70,9 +82,10 @@ class Settings(BaseSettings):
     def _check_libpq_environment() -> None:
         present = sorted(name for name in _LIBPQ_REDIRECT_ENV if name in os.environ)
         if present:
+            action = "unset it" if len(present) == 1 else "unset them"
             raise ConfigurationError(
                 f"{', '.join(present)} can redirect the database connection past the TLS "
-                "check; unset it and put the host in AGENTOS_DATABASE_URL or AGENTOS_DB_HOST."
+                f"check; {action} and put the host in AGENTOS_DATABASE_URL or AGENTOS_DB_HOST."
             )
 
     @staticmethod
@@ -111,19 +124,33 @@ class Settings(BaseSettings):
                 raise ValueError
         except Exception:
             raise invalid from None
-        if "@" in (parsed.host or ""):
+        if "@" in (parsed.host or "") or "@" in (parsed.database or ""):
             raise invalid
+        if "@" in url.partition("://")[2] and parsed.username is None:
+            raise invalid
+        for key in ("host", "hostaddr"):
+            if any("@" in item for item in Settings._query_values(parsed, key)):
+                raise invalid
+        # Locate the raw query the way SQLAlchemy does: skip the userinfo, then the first "?".
+        rest = url.partition("://")[2]
+        userinfo = _USERINFO.match(rest)
+        raw_query = rest[userinfo.end() if userinfo else 0 :].partition("?")[2]
         # SQLAlchemy drops blank values, so read the raw query to see every parameter name.
-        raw_keys = {key for key, _ in parse_qsl(url.partition("?")[2], keep_blank_values=True)}
+        raw_keys = {key for key, _ in parse_qsl(raw_query, keep_blank_values=True)}
+        keys = raw_keys | set(parsed.query)
+        # libpq ignores whitespace around a keyword and a later duplicate wins, so a key
+        # like "+sslmode" would override a checked value; accept plain keywords only.
+        if not all(_PLAIN_KEY.fullmatch(key) for key in keys):
+            raise ConfigurationError(
+                "AGENTOS_DATABASE_URL has a query parameter name that is not a plain "
+                "lowercase libpq keyword (letters and underscores only)."
+            )
         for key in ("service", "servicefile"):
-            if key in raw_keys:
+            if key in keys:
                 raise ConfigurationError(
                     f"The {key} parameter is not allowed in AGENTOS_DATABASE_URL: it would "
                     "take the host and TLS settings from a service file."
                 )
-        for key in ("host", "hostaddr"):
-            if any("@" in item for item in Settings._query_values(parsed, key)):
-                raise invalid
         return parsed
 
     @staticmethod

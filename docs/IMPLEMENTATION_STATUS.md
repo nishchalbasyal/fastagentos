@@ -19,7 +19,7 @@ The repository holds:
 Since M2.1 (branch `m2.1-foundation`) it also holds the Python backend foundation:
 - the `agentos` package (`backend/agentos/`): settings, UUIDv7 ids, errors and a clock (`core`); an async PostgreSQL engine; the `EventBus` with transactional persistence; and `agentos serve` with `GET /api/health`;
 - the first Alembic migration (`projects`, `events`, `user_settings`), with an append-only `events` table;
-- 159 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
+- 200 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
 - import-linter rules for the module layers, the SDK boundary and the Docker boundary ([ADR 0012](decisions/0012-python-tooling-and-ids.md)).
 
 There is **still no web app, no pillar and no agent running**. Phase 1 is one commit on `main`; M2.1 is local only, not pushed.
@@ -98,7 +98,7 @@ Done in M2.1 and therefore no longer planned: the Python project, settings, stor
 | `backend/agentos/infrastructure/events/` | `bus.py` (EventBus), `model.py` (event envelope), `redaction.py` |
 | `backend/agentos/api/`, `backend/agentos/cli.py` | FastAPI app with `/api/health` and the trusted-host guard; the `agentos serve` command |
 | `alembic.ini`, `database/migrations/` | Alembic setup and revision `0001` |
-| `tests/unit/`, `tests/integration/` | 159 tests; integration tests use an isolated compose project (`agentos-test`, port 55440) |
+| `tests/unit/`, `tests/integration/` | 200 tests; integration tests use an isolated compose project (`agentos-test`, port 55440) |
 | `apps/web/`, `agent_templates/` | README placeholders describing planned contents |
 
 ## 5. Environment and dependencies
@@ -145,7 +145,7 @@ M2.1 commands (run from the repository root, with the developer database up):
 uv sync                                      # install the locked dependencies into .venv
 uv run alembic upgrade head                  # create or update the schema (alembic downgrade base removes it)
 uv run agentos serve                         # API on 127.0.0.1:${AGENTOS_API_PORT:-58780}; GET /api/health
-scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc links, pytest (159 tests)
+scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc links, pytest (200 tests)
 ```
 
 `scripts/check.sh` starts its own database (compose project `agentos-test`, port 55440) and removes it afterwards.
@@ -294,9 +294,9 @@ Control run (earlier the same day): the internet check on Docker's default bridg
 | `###` table headings in DATABASE_SCHEMA vs ownership table in CORE_PILLARS | 33 = 33, identical sets |
 | `stateDiagram-v2` diagrams in AGENT_LIFECYCLE | 5 |
 
-### 10.4 M2.1 acceptance: `scripts/check.sh` (exit 0) and `bash scripts/verify-foundation.sh` (exit 0)
+### 10.4 M2.1 acceptance: `scripts/check.sh` and `bash scripts/verify-foundation.sh`
 
-Re-run on 2026-12-15 for the security closeout; the numbers below are from that run (saved locally, not committed: `closeout-acceptance/check-final.txt` and `closeout-acceptance/verify-foundation.txt`).
+Re-run on 2026-12-15 for the security closeout; the numbers below are from that run (saved locally, not committed, each ending with its exit code, 0 for both: `closeout-acceptance/check-fix1.txt` and `closeout-acceptance/verify-foundation-fix1.txt`).
 
 `scripts/check.sh`, in order:
 
@@ -304,20 +304,20 @@ Re-run on 2026-12-15 for the security closeout; the numbers below are from that 
 All checks passed!                                  # ruff check backend tests database
 47 files already formatted                          # ruff format --check
 Success: no issues found in 43 source files         # mypy (strict)
-Analyzed 40 files, 58 dependencies.                 # lint-imports
+Analyzed 41 files, 59 dependencies.                 # lint-imports
 Contracts: 3 kept, 0 broken.
-============================= 159 passed in 17.76s ==============================
+============================= 200 passed in 20.28s ==============================
 ```
 
 The three contracts: layers point downward (including `runner`, an optional layer just above `core`); only `infrastructure.runtime.claude` imports `claude_agent_sdk`; only `infrastructure.isolation` talks to Docker. The layers contract stops `core` importing the layers above it, including `runner`. It does not stop `core` importing the bare package `agentos` (§9, F5). The doc-link check (`scripts/check_doc_links.py .`) is part of the script and passed.
 
-The 159 tests, by file: `integration/test_engine.py` 4, `test_event_bus.py` 14, `test_migrations.py` 13, `test_serve.py` 3; `unit/api/test_health.py` 2, `core/test_clock.py` 2, `core/test_ids.py` 4, `core/test_settings.py` 76, `events/test_event_model.py` 8, `events/test_redaction.py` 3, `test_cli.py` 7, `test_import_rules.py` 9, `test_package.py` 2, `test_secret_leak_cli.py` 12. Platform: Python 3.13.18, pytest 9.2.0, pytest-asyncio 1.5.0.
+The 200 tests, by file: `integration/test_engine.py` 4, `test_event_bus.py` 14, `test_migrations.py` 13, `test_serve.py` 3; `unit/api/test_health.py` 2, `core/test_clock.py` 2, `core/test_ids.py` 4, `core/test_settings.py` 105, `events/test_event_model.py` 8, `events/test_redaction.py` 3, `test_cli.py` 7, `test_import_rules.py` 9, `test_package.py` 2, `test_secret_leak_cli.py` 24. Platform: Python 3.13.18, pytest 9.2.0, pytest-asyncio 1.5.0.
 
 `bash scripts/verify-foundation.sh`: 14 `PASS` lines (the same checks as §10.1) and `ALL CHECKS PASSED`, exit 0 (counted with `grep -c "^PASS"`).
 
 ### 10.5 No leftover test containers or volumes
 
-After the closeout runs, `docker ps -a --format '{{.Names}}' | grep -E 'agentos-(test|verify)'` and `docker volume ls --format '{{.Name}}' | grep -E 'agentos-(test|verify)'` each printed nothing (grep exit 1; `closeout-acceptance/no-leftover-containers.txt`, `no-leftover-volumes.txt`).
+After the closeout runs, `docker ps -a --format '{{.Names}}' | grep -E 'agentos-(test|verify)'` and `docker volume ls --format '{{.Name}}' | grep -E 'agentos-(test|verify)'` each printed nothing (grep exit 1; `closeout-acceptance/no-leftover-containers-fix1.txt`, `no-leftover-volumes-fix1.txt`).
 
 ### 10.6 Developer database: migrate, serve, health, downgrade, upgrade
 
@@ -339,7 +339,7 @@ The downgrade was run only after the three tables were confirmed empty. The deve
 
 ### 10.7 What the M2.1 tests cover
 
-Each of these is a named test in the 159 above (see `tests/`): the empty-variable and special-character-password cases for settings; migrations up and down and `compare_metadata == []`; the append-only triggers on `events`; concurrent transactions that commit out of order, with `replay(after_id=n)` skipping nothing; `503` with the fixed body `{"status":"error","database":"unavailable"}` (within 3 s, no host in it) when the database is down (an injected dead engine, and `agentos serve` subprocesses against a closed port and against a server that accepts and never answers); the bus raising when a caller commits or rolls back the transaction inside the block; `400` for a foreign `Host` header; and `test_import_rules`, which copies the package, adds one violating module and checks that the named contract is the one that fails (and that the allowed SDK import and a `runner` import of `core` pass).
+Each of these is a named test in the 200 above (see `tests/`): the empty-variable and special-character-password cases for settings; migrations up and down and `compare_metadata == []`; the append-only triggers on `events`; concurrent transactions that commit out of order, with `replay(after_id=n)` skipping nothing; `503` with the fixed body `{"status":"error","database":"unavailable"}` (within 3 s, no host in it) when the database is down (an injected dead engine, and `agentos serve` subprocesses against a closed port and against a server that accepts and never answers); the bus raising when a caller commits or rolls back the transaction inside the block; `400` for a foreign `Host` header; and `test_import_rules`, which copies the package, adds one violating module and checks that the named contract is the one that fails (and that the allowed SDK import and a `runner` import of `core` pass).
 
 ### 10.8 Raw outputs
 
@@ -347,14 +347,14 @@ The full command outputs are kept outside git (locally, not committed), in `.sup
 
 ### 10.9 Security closeout (database URL and TLS rules)
 
-Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `tests/unit/test_secret_leak_cli.py`, written first and run red (`closeout-acceptance/red-s1-s2.txt`: 51 failed, 38 passed), then green (`green-s1-s2.txt`: 88 passed).
+Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `tests/unit/test_secret_leak_cli.py`, written first and run red, then green (saved locally, not committed, in `closeout-acceptance/`). First round: `red-s1-s2.txt` (51 failed, 38 passed) and `green-s1-s2.txt` (88 passed); between the two runs one existing case was removed (`hostaddr=` alone, now rejected for not naming a host) and the loopback `""` case moved to a rejection test. Review fix round: `red-fix1.txt` (29 failed, 100 passed) and `green-fix1.txt` (129 passed, exit 0).
 
 | Rule | Evidence |
 |---|---|
-| More than one raw `@` in the URL, or an `@` in the host, `host=` or `hostaddr=`, is rejected with a message that contains no part of the URL | Three password-tail vectors, plus the `host=` and `hostaddr=` variants, in `test_settings.py` |
-| Neither `agentos serve` nor `alembic upgrade head` / `current` / `upgrade head --sql` prints the password or a traceback for those URLs | `test_secret_leak_cli.py` runs the real console scripts from an empty directory with the `POSTGRES_*`, `AGENTOS_*` and `PG*` variables removed: 12 tests; sample output in `cli-leak-demo.txt` (`agentos serve` exits 2, `alembic` prints `FAILED: ...`) |
-| The URL must name its host (no empty entries); `service` and `servicefile` are rejected; `PGHOST`, `PGHOSTADDR`, `PGSERVICE`, `PGSERVICEFILE` in the environment are refused by name, never by value; every repeated `sslmode` must be strict | `test_settings.py`; hand check of each vector in `manual-bypass-vectors.txt` |
-| No other libpq environment variable changes the target host | libpq connection options and their environment variables listed from the installed libpq 18 (`libpq-env-check.txt`); only the four above change the host or address. `PGSSLMODE` is overridden by the URL's `sslmode`, which a remote host must have. |
+| More than one raw `@` in the URL, an `@` in the host, the database name, `host=` or `hostaddr=`, or a raw `@` with no user name, is rejected with a message that contains no part of the URL | Password-tail vectors, the `host=` and `hostaddr=` variants and a `/` in the user name, in `test_settings.py` |
+| `agentos serve` and `alembic upgrade head` / `current` / `upgrade head --sql` print neither the password nor a traceback for six such URLs (three raw-`@` positions, `host=`, `hostaddr=`, a `/` in the user name) | `test_secret_leak_cli.py` runs the real console scripts from an empty directory with the `POSTGRES_*`, `AGENTOS_*` and `PG*` variables removed: 24 tests; sample output in `cli-leak-demo.txt` (`agentos serve` exits 2, `alembic` prints `FAILED: ...`) |
+| The URL must name its host (no empty entries); `service` and `servicefile` are rejected wherever the raw `?` falls, including after a raw `?` in the user name or password; query parameter names must be plain lowercase libpq keywords (`[a-z_]+`), so `+sslmode`, `%20hostaddr` and similar spellings that libpq would accept as keywords are rejected; `PGHOST`, `PGHOSTADDR`, `PGSERVICE`, `PGSERVICEFILE` in the environment are refused by name, never by value; every repeated `sslmode` must be strict; `AGENTOS_DB_HOST` may not contain `/ ? # @ ,` or whitespace | `test_settings.py`; hand check of the vectors in `manual-bypass-vectors.txt` and `libpq-vectors-fix1.txt` |
+| No other libpq environment variable changes the target host | libpq connection options and their environment variables listed from the installed libpq 18.7 (`libpq-env-check.txt`); only the four above change the host or address. `PGSSLMODE` is overridden by the URL's `sslmode`, which a remote host must have. |
 
 ## 11. Next milestone
 

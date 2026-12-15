@@ -89,13 +89,14 @@ Then put the same value in `.env` as `POSTGRES_PASSWORD`. The `\password` prompt
 
 The backend reads `AGENTOS_DATABASE_URL`. When it is set, the local Docker database is not needed, and the schema and migrations are the same. The URL is checked before any connection is made, and a rejected URL is a configuration error whose message never contains any part of the URL (`agentos serve` exits with code 2 and `alembic` prints `FAILED: ...`, both without a traceback). These are rejected:
 
-- **A malformed URL.** The URL is checked with SQLAlchemy's parser, the one the driver uses. More than one raw `@` after `://`, an `@` in the host, `host=` or `hostaddr=`, or a bad port is rejected. Percent-encode special characters, especially `@`, in the user name and password.
+- **A malformed URL.** The URL is checked with SQLAlchemy's parser, the one the driver uses. More than one raw `@` after `://`, an `@` in the host, the database name, `host=` or `hostaddr=`, or a bad port is rejected. Percent-encode special characters, especially `@`, in the user name and password.
 - **A non-local host without `sslmode=require` (or `verify-ca` / `verify-full`).** This includes hosts given in a `host=` or `hostaddr=` query parameter, and every `sslmode` given must be strict.
 - **A URL that does not name its host.** Give a host after the `@`, or a `host=` query value (a hostname, or a Unix socket directory starting with `/`). Empty entries are rejected too, because libpq would fill them from its own defaults.
+- **Query parameter names that are not plain lowercase keywords.** Every name must be letters and underscores only (`sslmode`, `host`, `application_name`). libpq ignores whitespace around a keyword and lets a later duplicate win, so a name such as `+sslmode` would override the checked value.
 - **The `service` and `servicefile` query parameters.** They would take the host and TLS settings from a `pg_service.conf` file, outside this check.
-- **A libpq environment variable that redirects the connection.** The backend refuses to start while any of `PGHOST`, `PGHOSTADDR`, `PGSERVICE` or `PGSERVICEFILE` is set (even to an empty value), because libpq would use it instead of the checked host. Unset it, and put the host in `AGENTOS_DATABASE_URL`. The backend only reads your environment; it never changes it.
+- **A libpq environment variable that redirects the connection.** The backend refuses to start while any of `PGHOST`, `PGHOSTADDR`, `PGSERVICE` or `PGSERVICEFILE` is set (even to an empty value), because libpq would use it instead of the checked host. Unset the variable (or variables), and put the host in `AGENTOS_DATABASE_URL`. The backend only reads your environment; it never changes it.
 
-The environment-variable and TLS rules apply equally to the URL assembled from `POSTGRES_*` and `AGENTOS_DB_HOST`.
+The environment-variable and TLS rules apply equally to the URL assembled from `POSTGRES_*` and `AGENTOS_DB_HOST`. `AGENTOS_DB_HOST` itself may not contain `/`, `?`, `#`, `@`, `,` or whitespace.
 
 ## Verifying the foundation
 

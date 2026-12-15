@@ -8,7 +8,7 @@
 
 1. Read [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md): what exists, what was verified, known issues.
 2. Inspect the actual repository (`git status`, `ls`). Do not trust this document over the files.
-3. Run `bash scripts/verify-foundation.sh` (it must print `ALL CHECKS PASSED`) and `scripts/check.sh` (it must exit 0; 109 tests passed at the end of M2.1). If either fails, fix that first.
+3. Run `bash scripts/verify-foundation.sh` (it must print `ALL CHECKS PASSED`) and `scripts/check.sh` (it must exit 0; 289 tests passed at the end of M2.1). If either fails, fix that first.
 4. Read in this order:
    1. [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md);
    2. [CORE_PILLARS.md](CORE_PILLARS.md);

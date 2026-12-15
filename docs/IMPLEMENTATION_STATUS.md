@@ -19,7 +19,7 @@ The repository holds:
 Since M2.1 (branch `m2.1-foundation`) it also holds the Python backend foundation:
 - the `agentos` package (`backend/agentos/`): settings, UUIDv7 ids, errors and a clock (`core`); an async PostgreSQL engine; the `EventBus` with transactional persistence; and `agentos serve` with `GET /api/health`;
 - the first Alembic migration (`projects`, `events`, `user_settings`), with an append-only `events` table;
-- 109 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
+- 159 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
 - import-linter rules for the module layers, the SDK boundary and the Docker boundary ([ADR 0012](decisions/0012-python-tooling-and-ids.md)).
 
 There is **still no web app, no pillar and no agent running**. Phase 1 is one commit on `main`; M2.1 is local only, not pushed.
@@ -98,7 +98,7 @@ Done in M2.1 and therefore no longer planned: the Python project, settings, stor
 | `backend/agentos/infrastructure/events/` | `bus.py` (EventBus), `model.py` (event envelope), `redaction.py` |
 | `backend/agentos/api/`, `backend/agentos/cli.py` | FastAPI app with `/api/health` and the trusted-host guard; the `agentos serve` command |
 | `alembic.ini`, `database/migrations/` | Alembic setup and revision `0001` |
-| `tests/unit/`, `tests/integration/` | 109 tests; integration tests use an isolated compose project (`agentos-test`, port 55440) |
+| `tests/unit/`, `tests/integration/` | 159 tests; integration tests use an isolated compose project (`agentos-test`, port 55440) |
 | `apps/web/`, `agent_templates/` | README placeholders describing planned contents |
 
 ## 5. Environment and dependencies
@@ -145,7 +145,7 @@ M2.1 commands (run from the repository root, with the developer database up):
 uv sync                                      # install the locked dependencies into .venv
 uv run alembic upgrade head                  # create or update the schema (alembic downgrade base removes it)
 uv run agentos serve                         # API on 127.0.0.1:${AGENTOS_API_PORT:-58780}; GET /api/health
-scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc links, pytest (109 tests)
+scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc links, pytest (159 tests)
 ```
 
 `scripts/check.sh` starts its own database (compose project `agentos-test`, port 55440) and removes it afterwards.
@@ -186,7 +186,7 @@ Implementation decisions made in M2.1 (details in [ADR 0012](decisions/0012-pyth
 - **UUIDv7 is generated in-house** (Python 3.13 has no `uuid.uuid7`), and replaced by the standard library on Python 3.14.
 - **`events` is append-only by trigger**: UPDATE and TRUNCATE are rejected, DELETE only as a cascade from `projects` or inside a retention transaction that sets `agentos.events_retention`.
 - **Event ids are assigned in commit order** by a transaction-scoped advisory lock taken by `record` (idempotent within a transaction), so `replay(after_id=n)` never skips an event. Event-writing transactions are serialised.
-- **An empty `AGENTOS_DATABASE_URL` or `AGENTOS_HOME` in `.env` means unset.** The URL is then assembled from `POSTGRES_*` with the password percent-encoded. A non-loopback host needs `sslmode=require` or stricter.
+- **An empty `AGENTOS_DATABASE_URL` or `AGENTOS_HOME` in `.env` means unset.** The URL is then assembled from `POSTGRES_*` with the password percent-encoded. A non-loopback host needs `sslmode=require` or stricter, and the URL must name its host; `service`/`servicefile` parameters and the `PGHOST`, `PGHOSTADDR`, `PGSERVICE` and `PGSERVICEFILE` environment variables are refused ([LOCAL_SETUP.md](development/LOCAL_SETUP.md#using-a-remote-postgresql-instead)).
 - **`agentos serve` binds `127.0.0.1` only** (no host option) and rejects a foreign `Host` header with 400. The server starts even when the database is down, and `/api/health` then answers 503 without exception text.
 - **`.env` is read from the current directory**, so run the commands from the repository root.
 
@@ -204,6 +204,7 @@ Implementation decisions made in M2.1 (details in [ADR 0012](decisions/0012-pyth
   - D3: health-check failures are not logged (`engine.py`). Log the exception class name at WARNING, never the message. M2.9 (API) or earlier.
   - D4: the `alembic.ini` logging sections are dead (`env.py` never calls `fileConfig`), so `alembic upgrade` prints nothing. With migration 0002.
   - D5: `agentos serve` run outside the repository root says "Run scripts/init-env.sh" even when `.env` exists at the root (`.env` is read from the current directory). A message improvement, later.
+- **Future improvement, F5: bare `import agentos` from `core`.** The layers contract stops `core` importing any listed layer (including `runner`), but not the bare package `agentos`. Not added in M2.1. The verified recipe: a `forbidden` contract with `source_modules = ["agentos.core", "agentos.core.**"]`, `forbidden_modules = ["agentos"]` and `as_packages = false`; or `forbidden_modules = ["agentos.*"]` to also cover future subpackages.
 - **`/api/health` has no authentication.** It is safe only because the server binds to `127.0.0.1` and checks the `Host` header. Authentication for the real API is M2.9.
 - **M2.1 is not merged.** It lives on branch `m2.1-foundation`; merging to `main` is the owner's decision.
 - **Unverified SDK behaviour, to check early (the SDK-in-container probe in M2.2, then M2.7):**
@@ -225,7 +226,7 @@ Implementation decisions made in M2.1 (details in [ADR 0012](decisions/0012-pyth
 
 ## 10. Verification results
 
-§10.1 to §10.3 were run on 2026-12-14 (Phase 1) on the development machine (Docker 29.9.3, Darwin arm64). After each run, `docker ps -a`, `docker volume ls` and `docker network ls` showed no leftover `agentos-verify` or `agentos-probe` resources. §10.4 to §10.8 are the M2.1 acceptance run on 2026-12-15, on the same machine, from the repository root on branch `m2.1-foundation` (HEAD `9fb4f72`, clean working tree).
+§10.1 to §10.3 were run on 2026-12-14 (Phase 1) on the development machine (Docker 29.9.3, Darwin arm64). After each run, `docker ps -a`, `docker volume ls` and `docker network ls` showed no leftover `agentos-verify` or `agentos-probe` resources. §10.4 to §10.8 are the M2.1 acceptance run on 2026-12-15 on the same machine, from the repository root on branch `m2.1-foundation`: §10.6 was run at the first acceptance; the rest was re-run for the security closeout (§10.4, §10.5, §10.9) on top of the closeout commits. The raw outputs are saved locally (not committed).
 
 ### 10.1 `bash scripts/verify-foundation.sh` (exit 0)
 
@@ -295,28 +296,28 @@ Control run (earlier the same day): the internet check on Docker's default bridg
 
 ### 10.4 M2.1 acceptance: `scripts/check.sh` (exit 0) and `bash scripts/verify-foundation.sh` (exit 0)
 
-Re-run on 2026-12-15 after the final-review fix wave; the numbers below are from that run (outputs in `.superpowers/sdd/2026-12-14-m2.1-foundation/fix-wave-acceptance/`).
+Re-run on 2026-12-15 for the security closeout; the numbers below are from that run (saved locally, not committed: `closeout-acceptance/check-final.txt` and `closeout-acceptance/verify-foundation.txt`).
 
 `scripts/check.sh`, in order:
 
 ```text
 All checks passed!                                  # ruff check backend tests database
-46 files already formatted                          # ruff format --check
-Success: no issues found in 42 source files         # mypy (strict)
-Analyzed 39 files, 57 dependencies.                 # lint-imports
+47 files already formatted                          # ruff format --check
+Success: no issues found in 43 source files         # mypy (strict)
+Analyzed 40 files, 58 dependencies.                 # lint-imports
 Contracts: 3 kept, 0 broken.
-============================= 109 passed in 15.24s ==============================
+============================= 159 passed in 17.76s ==============================
 ```
 
-The three contracts: layers point downward (including `runner`, an optional layer just above `core`) and `core` imports nothing from `agentos`; only `infrastructure.runtime.claude` imports `claude_agent_sdk`; only `infrastructure.isolation` talks to Docker. The doc-link check (`scripts/check_doc_links.py .`) is part of the script and passed.
+The three contracts: layers point downward (including `runner`, an optional layer just above `core`); only `infrastructure.runtime.claude` imports `claude_agent_sdk`; only `infrastructure.isolation` talks to Docker. The layers contract stops `core` importing the layers above it, including `runner`. It does not stop `core` importing the bare package `agentos` (§9, F5). The doc-link check (`scripts/check_doc_links.py .`) is part of the script and passed.
 
-The 109 tests, by file: `integration/test_engine.py` 4, `test_event_bus.py` 14, `test_migrations.py` 13, `test_serve.py` 3; `unit/api/test_health.py` 2, `core/test_clock.py` 2, `core/test_ids.py` 4, `core/test_settings.py` 38, `events/test_event_model.py` 8, `events/test_redaction.py` 3, `test_cli.py` 7, `test_import_rules.py` 9, `test_package.py` 2. Platform: Python 3.13.18, pytest 9.2.0, pytest-asyncio 1.5.0.
+The 159 tests, by file: `integration/test_engine.py` 4, `test_event_bus.py` 14, `test_migrations.py` 13, `test_serve.py` 3; `unit/api/test_health.py` 2, `core/test_clock.py` 2, `core/test_ids.py` 4, `core/test_settings.py` 76, `events/test_event_model.py` 8, `events/test_redaction.py` 3, `test_cli.py` 7, `test_import_rules.py` 9, `test_package.py` 2, `test_secret_leak_cli.py` 12. Platform: Python 3.13.18, pytest 9.2.0, pytest-asyncio 1.5.0.
 
 `bash scripts/verify-foundation.sh`: 14 `PASS` lines (the same checks as §10.1) and `ALL CHECKS PASSED`, exit 0 (counted with `grep -c "^PASS"`).
 
-### 10.5 No leftover test containers
+### 10.5 No leftover test containers or volumes
 
-`docker ps -a --format '{{.Names}}' | grep -E 'agentos-(test|verify)'` printed nothing (grep exit 1) after both runs, and `docker volume ls --format '{{.Name}}' | grep -E 'agentos-(test|verify)'` printed nothing.
+After the closeout runs, `docker ps -a --format '{{.Names}}' | grep -E 'agentos-(test|verify)'` and `docker volume ls --format '{{.Name}}' | grep -E 'agentos-(test|verify)'` each printed nothing (grep exit 1; `closeout-acceptance/no-leftover-containers.txt`, `no-leftover-volumes.txt`).
 
 ### 10.6 Developer database: migrate, serve, health, downgrade, upgrade
 
@@ -329,7 +330,7 @@ Run against the developer database (compose project `agentos`, container `agento
 | `uv run alembic upgrade head` | exit 0 (already at head) |
 | `uv run agentos serve` (server PIDs: uv 63306, python 63308) | `Uvicorn running on http://127.0.0.1:58780` |
 | `curl -s http://127.0.0.1:58780/api/health` | `{"status":"ok","database":"ok"}`, HTTP 200 |
-| Stop the server (`kill` by PID) | `kill` reported `no such process` for both PIDs: the server had already shut down on its own, and its log ends with `Application shutdown complete.` (`serve.txt`); `listener check exit=1`: nothing listening on 58780 (`stop-downgrade-upgrade.txt`) |
+| Stop the server (`kill` by PID) | `kill` reported `no such process` for both PIDs and `listener check exit=1` (nothing listening on 58780) (`stop-downgrade-upgrade.txt`); the server log ends with `Shutting down` ... `Finished server process [63308]` (`serve.txt`). The saved outputs do not show why the server was no longer running when `kill` ran |
 | `uv run alembic downgrade base` | exit 0 |
 | `uv run alembic upgrade head` | exit 0 |
 | `uv run alembic current` | `0001 (head)` |
@@ -338,12 +339,23 @@ The downgrade was run only after the three tables were confirmed empty. The deve
 
 ### 10.7 What the M2.1 tests cover
 
-Each of these is a named test in the 109 above (see `tests/`): the empty-variable and special-character-password cases for settings; migrations up and down and `compare_metadata == []`; the append-only triggers on `events`; concurrent transactions that commit out of order, with `replay(after_id=n)` skipping nothing; `503` with the fixed body `{"status":"error","database":"unavailable"}` (within 3 s, no host in it) when the database is down (an injected dead engine, and `agentos serve` subprocesses against a closed port and against a server that accepts and never answers); the bus raising when a caller commits or rolls back the transaction inside the block; malformed `AGENTOS_DATABASE_URL` values failing as configuration errors without leaking; `400` for a foreign `Host` header; and `test_import_rules`, which copies the package, adds one violating module and checks that the named contract is the one that fails (and that the allowed SDK import and a `runner` import of `core` pass).
+Each of these is a named test in the 159 above (see `tests/`): the empty-variable and special-character-password cases for settings; migrations up and down and `compare_metadata == []`; the append-only triggers on `events`; concurrent transactions that commit out of order, with `replay(after_id=n)` skipping nothing; `503` with the fixed body `{"status":"error","database":"unavailable"}` (within 3 s, no host in it) when the database is down (an injected dead engine, and `agentos serve` subprocesses against a closed port and against a server that accepts and never answers); the bus raising when a caller commits or rolls back the transaction inside the block; `400` for a foreign `Host` header; and `test_import_rules`, which copies the package, adds one violating module and checks that the named contract is the one that fails (and that the allowed SDK import and a `runner` import of `core` pass).
 
 ### 10.8 Raw outputs
 
-The full command outputs of the 2026-12-15 runs (the §10.6 developer-database sequence in `task-7-acceptance/`, the §10.4 and §10.5 re-run in `fix-wave-acceptance/`) are kept outside git, in `.superpowers/sdd/2026-12-14-m2.1-foundation/task-7-acceptance/` (checked for secrets before they were summarised here).
+The full command outputs are kept outside git (locally, not committed), in `.superpowers/sdd/2026-12-14-m2.1-foundation/`: the §10.6 developer-database sequence in `task-7-acceptance/`, and the security closeout runs (§10.4, §10.5, §10.9) in `closeout-acceptance/`. They were checked for secrets before they were summarised here.
+
+### 10.9 Security closeout (database URL and TLS rules)
+
+Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `tests/unit/test_secret_leak_cli.py`, written first and run red (`closeout-acceptance/red-s1-s2.txt`: 51 failed, 38 passed), then green (`green-s1-s2.txt`: 88 passed).
+
+| Rule | Evidence |
+|---|---|
+| More than one raw `@` in the URL, or an `@` in the host, `host=` or `hostaddr=`, is rejected with a message that contains no part of the URL | Three password-tail vectors, plus the `host=` and `hostaddr=` variants, in `test_settings.py` |
+| Neither `agentos serve` nor `alembic upgrade head` / `current` / `upgrade head --sql` prints the password or a traceback for those URLs | `test_secret_leak_cli.py` runs the real console scripts from an empty directory with the `POSTGRES_*`, `AGENTOS_*` and `PG*` variables removed: 12 tests; sample output in `cli-leak-demo.txt` (`agentos serve` exits 2, `alembic` prints `FAILED: ...`) |
+| The URL must name its host (no empty entries); `service` and `servicefile` are rejected; `PGHOST`, `PGHOSTADDR`, `PGSERVICE`, `PGSERVICEFILE` in the environment are refused by name, never by value; every repeated `sslmode` must be strict | `test_settings.py`; hand check of each vector in `manual-bypass-vectors.txt` |
+| No other libpq environment variable changes the target host | libpq connection options and their environment variables listed from the installed libpq 18 (`libpq-env-check.txt`); only the four above change the host or address. `PGSSLMODE` is overridden by the URL's `sslmode`, which a remote host must have. |
 
 ## 11. Next milestone
 
-**M2.2 Session Manager** (the first pillar). Scope, from [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) and [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m22-session-manager-starting-point): the `AgentRuntime` Protocol, `FakeRuntime` and `ClaudeRuntime` (`claude-agent-sdk` 0.2.193); the `sessions` and `checkpoints` tables; and the SDK-in-container probe. No M2.2 implementation plan exists yet: write it first (milestone plans live in `docs/superpowers/plans/`). M2.1 is complete: see §10.4 to §10.6 for the acceptance results.
+**M2.2 Session Manager** (the first pillar). Scope, from [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) and [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m22-session-manager-starting-point): the `AgentRuntime` Protocol, `FakeRuntime` and `ClaudeRuntime` (`claude-agent-sdk` 0.2.193); the `sessions` and `checkpoints` tables; and the SDK-in-container probe. No M2.2 implementation plan exists yet: write it first (milestone plans live in `docs/superpowers/plans/`). M2.1 is complete: see §10.4 to §10.6 and §10.9 for the acceptance results.

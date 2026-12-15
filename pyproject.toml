@@ -62,7 +62,7 @@ root_package = "agentos"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Layers point downward; core imports nothing from agentos"
+name = "Layers point downward; core imports none of the layers above it"
 type = "layers"
 layers = [
     "agentos.cli",

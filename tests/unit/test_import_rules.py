@@ -13,7 +13,7 @@ PACKAGE_SRC = REPO_ROOT / "backend" / "agentos"
 CONFIG = REPO_ROOT / "pyproject.toml"
 
 
-LAYERS = "Layers point downward; core imports nothing from agentos"
+LAYERS = "Layers point downward; core imports none of the layers above it"
 SDK = "Only infrastructure.runtime.claude imports claude_agent_sdk"
 DOCKER = "Only infrastructure.isolation talks to Docker"
 

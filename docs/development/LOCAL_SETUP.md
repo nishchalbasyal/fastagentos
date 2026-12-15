@@ -50,7 +50,7 @@ scripts/check.sh               # ruff, ruff format, mypy, import-linter, doc lin
 scripts/check.sh -k events     # extra arguments go to pytest
 ```
 
-The integration tests start their own throwaway PostgreSQL (compose project `agentos-test`, port 55440) and remove it afterwards. They never use your database or `.env`. Docker must be running.
+The integration tests start their own throwaway PostgreSQL (compose project `agentos-test`, port 55440) and remove it afterwards. They never use your database or `.env`. Docker must be running. By default the project is `agentos-test` and the port is 55440; parallel worktrees override them with `AGENTOS_TEST_COMPOSE_PROJECT` (only `agentos-test` or `agentos-test-` plus `[a-z0-9][a-z0-9_-]*` is accepted, so a teardown can never target your `agentos` database) and `AGENTOS_TEST_DB_PORT` (1024 to 65535; 55432 is refused).
 
 ## Changing the port
 
@@ -89,7 +89,7 @@ Then put the same value in `.env` as `POSTGRES_PASSWORD`. The `\password` prompt
 
 The backend reads `AGENTOS_DATABASE_URL`. When it is set, the local Docker database is not needed, and the schema and migrations are the same. The URL is checked before any connection is made, and a rejected URL is a configuration error whose message never contains any part of the URL (`agentos serve` exits with code 2 and `alembic` prints `FAILED: ...`, both without a traceback). These are rejected:
 
-- **A character outside printable ASCII.** The URL may contain only printable ASCII characters (U+0020 to U+007E), raw or percent-encoded: a non-ASCII or control character (for example `%C3%A0` or `%00`) in the user name, password, host, database name or any query value is rejected. libpq splits a value on bytes that psycopg does not quote, so such a character could turn the rest of the value into a new connection keyword (a `hostaddr`, a weaker `sslmode` or a `service`). A space is allowed (`options=-c%20search_path%3Dx`).
+- **A character outside printable ASCII.** The URL may contain only printable ASCII characters (U+0020 to U+007E), raw or percent-encoded: a non-ASCII or control character (for example `%C3%A0` or `%00`) in the user name, password, database name or any query value is rejected. A percent-encoded non-ASCII host is accepted: SQLAlchemy does not decode hosts, so libpq receives the literal ASCII text, and the TLS rule still applies to it. libpq splits a value on bytes that psycopg does not quote, so such a character could turn the rest of the value into a new connection keyword (a `hostaddr`, a weaker `sslmode` or a `service`). A space is allowed (`options=-c%20search_path%3Dx`).
 - **A malformed URL.** The URL is checked with SQLAlchemy's parser, the one the driver uses. More than one raw `@` after `://`, an `@` in the host, the database name, `host=` or `hostaddr=`, or a bad port is rejected. Percent-encode special characters, especially `@`, in the user name and password. A database name that contains `@` or `:` must be percent-encoded too (`my%40db`, `my%3Adb`); the encoded forms are accepted, a raw `@` or `:` in the database name is not.
 - **A non-local host without `sslmode=require` (or `verify-ca` / `verify-full`).** This includes hosts given in a `host=` or `hostaddr=` query parameter, and every `sslmode` given must be strict.
 - **A URL that does not name its host.** Give a host after the `@`, or a `host=` query value (a hostname, or a Unix socket directory starting with `/`). Empty entries are rejected too, because libpq would fill them from its own defaults.
@@ -105,4 +105,4 @@ The environment-variable and TLS rules apply equally to the URL assembled from `
 bash scripts/verify-foundation.sh
 ```
 
-This runs every Phase 1 check (and must stay green) against an isolated, throwaway database (project `agentos-verify`, port 55439). Your real database and `.env` are never touched. Expected last line: `ALL CHECKS PASSED`.
+This runs every Phase 1 check (and must stay green) against an isolated, throwaway database (project `agentos-verify`, port 55439). Your real database and `.env` are never touched. By default the project is `agentos-verify` and the port is 55439; parallel worktrees override them with `AGENTOS_VERIFY_COMPOSE_PROJECT` (only `agentos-verify` or `agentos-verify-` plus `[a-z0-9][a-z0-9_-]*`) and `AGENTOS_VERIFY_DB_PORT` (1024 to 65535; 55432 is refused); a bad value exits 2 before any Docker command. Expected last line: `ALL CHECKS PASSED`.

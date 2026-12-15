@@ -1,19 +1,34 @@
 #!/usr/bin/env bash
 # Phase 1 foundation checks. Exit 0 only if every check passes.
 #
-# Runs an ISOLATED PostgreSQL stack (project "agentos-verify", its own env file,
-# port and volume) so it never touches a developer's real AgentOS database.
+# Runs an ISOLATED PostgreSQL stack (project "agentos-verify" and port 55439 by
+# default, overridable with AGENTOS_VERIFY_COMPOSE_PROJECT / AGENTOS_VERIFY_DB_PORT;
+# its own env file and volume) so it never touches a developer's real AgentOS database.
 # Everything it creates is removed on exit.
 #
 # Usage: bash scripts/verify-foundation.sh
 set -euo pipefail
 
+# Validate the overrides first: before any docker command or docker-running trap.
+# The project name decides what `down -v` deletes, so it must never be `agentos`.
+VERIFY_PROJECT="${AGENTOS_VERIFY_COMPOSE_PROJECT-agentos-verify}"
+VERIFY_PORT="${AGENTOS_VERIFY_DB_PORT-55439}"
+if ! LC_ALL=C bash -c '[[ "$1" =~ ^agentos-verify(-[a-z0-9][a-z0-9_-]*)?$ ]]' _ "$VERIFY_PROJECT"; then
+  echo "AGENTOS_VERIFY_COMPOSE_PROJECT must be 'agentos-verify' or 'agentos-verify-' followed by [a-z0-9][a-z0-9_-]*" >&2
+  exit 2
+fi
+if ! LC_ALL=C bash -c '[[ "$1" =~ ^[0-9]+$ ]]' _ "$VERIFY_PORT" \
+  || [ "${#VERIFY_PORT}" -gt 5 ] || [ "$VERIFY_PORT" -lt 1024 ] \
+  || [ "$VERIFY_PORT" -gt 65535 ] || [ "$VERIFY_PORT" -eq 55432 ]; then
+  echo "AGENTOS_VERIFY_DB_PORT must be a decimal port from 1024 to 65535 and not 55432" >&2
+  exit 2
+fi
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-VERIFY_PORT=55439
 TMP="$(mktemp -d)"
-export COMPOSE_PROJECT_NAME="agentos-verify"
+export COMPOSE_PROJECT_NAME="$VERIFY_PROJECT"
 export COMPOSE_ENV_FILES="$TMP/verify.env"
 unset POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB AGENTOS_DB_PORT 2>/dev/null || true
 

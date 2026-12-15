@@ -16,6 +16,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from agentos.infrastructure.storage.postgres.engine import create_engine
+from tests.integration.compose_env import compose_project_name, db_port
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _COMPOSE_FILE = _REPO_ROOT / "docker-compose.yml"
@@ -35,7 +36,9 @@ def pg_admin_url() -> Iterator[str]:
             "AGENTOS_TEST_DATABASE_URL to a dedicated test database."
         )
 
-    port = os.environ.get("AGENTOS_TEST_DB_PORT", "55440")
+    # Validate before any docker command: the project name decides what `down -v` deletes.
+    project = compose_project_name(os.environ)
+    port = db_port(os.environ)
     password = secrets.token_hex(32)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as env_file:
         env_file.write(
@@ -55,7 +58,7 @@ def pg_admin_url() -> Iterator[str]:
         "docker",
         "compose",
         "--project-name",
-        "agentos-test",
+        project,
         "--file",
         str(_COMPOSE_FILE),
         "--env-file",

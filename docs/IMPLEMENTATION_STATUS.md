@@ -19,7 +19,7 @@ The repository holds:
 Since M2.1 (branch `m2.1-foundation`) it also holds the Python backend foundation:
 - the `agentos` package (`backend/agentos/`): settings, UUIDv7 ids, errors and a clock (`core`); an async PostgreSQL engine; the `EventBus` with transactional persistence; and `agentos serve` with `GET /api/health`;
 - the first Alembic migration (`projects`, `events`, `user_settings`), with an append-only `events` table;
-- 289 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
+- 335 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
 - import-linter rules for the module layers, the SDK boundary and the Docker boundary ([ADR 0012](decisions/0012-python-tooling-and-ids.md)).
 
 There is **still no web app, no pillar and no agent running**. Phase 1 is one commit on `main`; M2.1 is local only, not pushed.
@@ -98,7 +98,7 @@ Done in M2.1 and therefore no longer planned: the Python project, settings, stor
 | `backend/agentos/infrastructure/events/` | `bus.py` (EventBus), `model.py` (event envelope), `redaction.py` |
 | `backend/agentos/api/`, `backend/agentos/cli.py` | FastAPI app with `/api/health` and the trusted-host guard; the `agentos serve` command |
 | `alembic.ini`, `database/migrations/` | Alembic setup and revision `0001` |
-| `tests/unit/`, `tests/integration/` | 289 tests; integration tests use an isolated compose project (`agentos-test`, port 55440) |
+| `tests/unit/`, `tests/integration/` | 335 tests; integration tests use an isolated compose project (`agentos-test`, port 55440; both overridable, see [LOCAL_SETUP](development/LOCAL_SETUP.md)) |
 | `apps/web/`, `agent_templates/` | README placeholders describing planned contents |
 
 ## 5. Environment and dependencies
@@ -133,7 +133,7 @@ docker compose up -d --wait                  # start PostgreSQL on 127.0.0.1:${A
 docker compose down                          # stop (data kept in the named volume)
 scripts/db-backup.sh [dir]                   # → backups/agentos-<UTC>.dump
 scripts/db-restore.sh --yes <file.dump>      # replace the database contents
-bash scripts/verify-foundation.sh            # all Phase 1 checks (uses an isolated stack on port 55439)
+bash scripts/verify-foundation.sh            # all Phase 1 checks (uses an isolated stack on port 55439 by default)
 bash scripts/verify-foundation.sh <check>…   # selected checks only
 bash scripts/probe-isolation.sh              # Docker isolation platform probe
 python3 scripts/check_doc_links.py [root]    # Markdown link + anchor check
@@ -145,10 +145,10 @@ M2.1 commands (run from the repository root, with the developer database up):
 uv sync                                      # install the locked dependencies into .venv
 uv run alembic upgrade head                  # create or update the schema (alembic downgrade base removes it)
 uv run agentos serve                         # API on 127.0.0.1:${AGENTOS_API_PORT:-58780}; GET /api/health
-scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc links, pytest (289 tests)
+scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc links, pytest (335 tests)
 ```
 
-`scripts/check.sh` starts its own database (compose project `agentos-test`, port 55440) and removes it afterwards.
+`scripts/check.sh` starts its own database (compose project `agentos-test`, port 55440) and removes it afterwards. The test and verify project names and ports are defaults that can be overridden with four variables, for parallel worktrees; see [LOCAL_SETUP](development/LOCAL_SETUP.md).
 
 `verify-foundation.sh` never touches the developer's own database or `.env`. It uses Compose project `agentos-verify` with a temporary env file, and removes its containers and volumes on exit.
 
@@ -306,12 +306,12 @@ All checks passed!                                  # ruff check backend tests d
 Success: no issues found in 43 source files         # mypy (strict)
 Analyzed 41 files, 59 dependencies.                 # lint-imports
 Contracts: 3 kept, 0 broken.
-============================= 289 passed in 23.47s ==============================
+============================= 335 passed in 23.91s ==============================
 ```
 
 The three contracts: layers point downward (including `runner`, an optional layer just above `core`); only `infrastructure.runtime.claude` imports `claude_agent_sdk`; only `infrastructure.isolation` talks to Docker. The layers contract stops `core` importing the layers above it, including `runner`. It does not stop `core` importing the bare package `agentos` (§9, F5). The doc-link check (`scripts/check_doc_links.py .`) is part of the script and passed.
 
-The 289 tests, by file: `integration/test_engine.py` 4, `test_event_bus.py` 14, `test_migrations.py` 13, `test_serve.py` 3; `unit/api/test_health.py` 2, `core/test_clock.py` 2, `core/test_ids.py` 4, `core/test_settings.py` 182, `events/test_event_model.py` 8, `events/test_redaction.py` 3, `test_cli.py` 7, `test_import_rules.py` 9, `test_package.py` 2, `test_secret_leak_cli.py` 36. Platform: Python 3.13.18, pytest 9.2.0, pytest-asyncio 1.5.0.
+The 335 tests, by file: `integration/test_engine.py` 4, `test_event_bus.py` 14, `test_migrations.py` 13, `test_serve.py` 3; `unit/api/test_health.py` 2, `core/test_clock.py` 2, `core/test_ids.py` 4, `core/test_settings.py` 182, `events/test_event_model.py` 8, `events/test_redaction.py` 3, `test_cli.py` 7, `test_import_rules.py` 9, `test_package.py` 2, `test_secret_leak_cli.py` 36, `test_compose_env.py` 40, `test_verify_foundation_env.py` 6. Platform: Python 3.13.18, pytest 9.2.0, pytest-asyncio 1.5.0.
 
 `bash scripts/verify-foundation.sh`: 14 `PASS` lines (the same checks as §10.1) and `ALL CHECKS PASSED`, exit 0 (counted with `grep -c "^PASS"`).
 
@@ -339,7 +339,7 @@ The downgrade was run only after the three tables were confirmed empty. The deve
 
 ### 10.7 What the M2.1 tests cover
 
-Each of these is a named test in the 289 above (see `tests/`): the empty-variable and special-character-password cases for settings; migrations up and down and `compare_metadata == []`; the append-only triggers on `events`; concurrent transactions that commit out of order, with `replay(after_id=n)` skipping nothing; `503` with the fixed body `{"status":"error","database":"unavailable"}` (within 3 s, no host in it) when the database is down (an injected dead engine, and `agentos serve` subprocesses against a closed port and against a server that accepts and never answers); the bus raising when a caller commits or rolls back the transaction inside the block; `400` for a foreign `Host` header; and `test_import_rules`, which copies the package, adds one violating module and checks that the named contract is the one that fails (and that the allowed SDK import and a `runner` import of `core` pass).
+Each of these is a named test in the 335 above (see `tests/`): the empty-variable and special-character-password cases for settings; migrations up and down and `compare_metadata == []`; the append-only triggers on `events`; concurrent transactions that commit out of order, with `replay(after_id=n)` skipping nothing; `503` with the fixed body `{"status":"error","database":"unavailable"}` (within 3 s, no host in it) when the database is down (an injected dead engine, and `agentos serve` subprocesses against a closed port and against a server that accepts and never answers); the bus raising when a caller commits or rolls back the transaction inside the block; `400` for a foreign `Host` header; and `test_import_rules`, which copies the package, adds one violating module and checks that the named contract is the one that fails (and that the allowed SDK import and a `runner` import of `core` pass).
 
 ### 10.8 Raw outputs
 
@@ -347,15 +347,15 @@ The full command outputs are kept outside git (locally, not committed), in `.sup
 
 ### 10.9 Security closeout (database URL and TLS rules)
 
-Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `tests/unit/test_secret_leak_cli.py`, written first and run red, then green (saved locally, not committed, in `closeout-acceptance/`). First round: `red-s1-s2.txt` (51 failed, 38 passed) and `green-s1-s2.txt` (88 passed); between the two runs one existing case was removed (`hostaddr=` alone, now rejected for not naming a host) and the loopback `""` case moved to a rejection test. Review fix round: `red-fix1.txt` (29 failed, 100 passed) and `green-fix1.txt` (129 passed, exit 0). Second fix round: `red-fix2.txt` (76 failed, 144 passed, run on the unchanged round-1 code) and `green-fix2.txt` (218 passed, exit 0; two vectors that turned out not to test the rule were dropped between the runs: a raw NUL, which an environment variable cannot carry, and a percent-encoded host, which SQLAlchemy does not decode). The developer database was checked read-only afterwards (`dev-db-intact-fix2.txt`: container healthy, `alembic current` at `0001 (head)`).
+Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `tests/unit/test_secret_leak_cli.py`, written first and run red, then green (saved locally, not committed, in `closeout-acceptance/`). First round: `red-s1-s2.txt` (51 failed, 38 passed) and `green-s1-s2.txt` (88 passed); between the two runs one existing case was removed (`hostaddr=` alone, now rejected for not naming a host) and the loopback `""` case moved to a rejection test. Review fix round: `red-fix1.txt` (29 failed, 100 passed) and `green-fix1.txt` (129 passed, exit 0). Second fix round: `red-fix2.txt` (76 failed, 144 passed, run on the unchanged round-1 code) and `green-fix2.txt` (218 passed, exit 0; two vectors that turned out not to test the rule were dropped between the runs: a raw NUL, which an environment variable cannot carry, and a percent-encoded non-ASCII host, which is accepted because SQLAlchemy does not decode hosts, so libpq receives literal ASCII). The developer database was checked read-only afterwards (`dev-db-intact-fix2.txt`: container healthy, `alembic current` at `0001 (head)`).
 
 | Rule | Evidence |
 |---|---|
-| More than one raw `@` in the URL, an `@` in the host, the database name, `host=` or `hostaddr=`, or a raw `@` with no user name, is rejected with a message that contains no part of the URL | Password-tail vectors, the `host=` and `hostaddr=` variants and a `/` in the user name, in `test_settings.py` |
+| More than one raw `@` in the URL, a raw `@` in the host, the database name, `host=` or `hostaddr=`, or a raw `@` with no user name, is rejected with a message that contains no part of the URL | Password-tail vectors, the `host=` and `hostaddr=` variants and a `/` in the user name, in `test_settings.py` |
 | `agentos serve` and `alembic upgrade head` / `current` / `upgrade head --sql` print neither the password nor a traceback for six such URLs (three raw-`@` positions, `host=`, `hostaddr=`, a `/` in the user name) | `test_secret_leak_cli.py` runs the real console scripts from an empty directory with the `POSTGRES_*`, `AGENTOS_*` and `PG*` variables removed: 24 tests; sample output in `cli-leak-demo.txt` (`agentos serve` exits 2, `alembic` prints `FAILED: ...`) |
 | The URL must name its host (no empty entries); `service` and `servicefile` are rejected wherever the raw `?` falls, including after a raw `?` in the user name or password; query parameter names must be plain lowercase libpq keywords (`[a-z_]+`), so `+sslmode`, `%20hostaddr` and similar spellings that libpq would accept as keywords are rejected; `PGHOST`, `PGHOSTADDR`, `PGSERVICE`, `PGSERVICEFILE` in the environment are refused by name, never by value; every repeated `sslmode` must be strict; `AGENTOS_DB_HOST` may not contain `/ ? # @ ,` or whitespace | `test_settings.py`; hand check of the vectors in `manual-bypass-vectors.txt`, `libpq-vectors-fix1.txt` and `libpq-vectors-fix2.txt` |
 | No other libpq environment variable changes the target host | libpq connection options and their environment variables listed from the installed libpq 18.7 (`libpq-env-check.txt`); only the four above change the host or address. `PGSSLMODE` is overridden by the URL's `sslmode`, which a remote host must have. |
-| Round 2, O1: only printable ASCII (U+0020 to U+007E) is accepted in the URL (raw or percent-encoded: user name, password, host, database name, every query value) and in `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` and `AGENTOS_DB_HOST`. libpq splits a value on bytes psycopg does not quote (the `0xA0` byte inside `à`, `Ġ`, `†`), which let a value inject `hostaddr`, `sslmode=disable` or `service`, and made psycopg print the password tail. The error never contains any part of the URL; the composed path names only the variable | `test_settings.py` (URL vectors V1 to V4, control characters raw and percent-encoded, composed variables, direct `Settings(...)` construction) and `test_secret_leak_cli.py` (URL and `POSTGRES_PASSWORD` cases, `agentos serve` exits 2); a guard/driver agreement test runs psycopg's own conninfo path and libpq's parser offline on every accepted legitimate form (`libpq-vectors-fix2.txt` lists each vector's guard result) |
+| Round 2, O1: only printable ASCII (U+0020 to U+007E) is accepted in the URL (raw or percent-encoded in the user name, password, database name and every query value; raw only in the host, because a percent-encoded host is accepted: SQLAlchemy does not decode hosts, so libpq receives literal ASCII and the TLS rule still applies) and in `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD` and `AGENTOS_DB_HOST`. libpq splits a value on bytes psycopg does not quote (the `0xA0` byte inside `à`, `Ġ`, `†`), which let a value inject `hostaddr`, `sslmode=disable` or `service`, and made psycopg print the password tail. The error never contains any part of the URL; the composed path names only the variable | `test_settings.py` (URL vectors V1 to V4, control characters raw and percent-encoded, composed variables, direct `Settings(...)` construction) and `test_secret_leak_cli.py` (URL and `POSTGRES_PASSWORD` cases, `agentos serve` exits 2); a guard/driver agreement test runs psycopg's own conninfo path and libpq's parser offline on every accepted legitimate form (`libpq-vectors-fix2.txt` lists each vector's guard result) |
 | Round 2, O2 and the `%40` minor: the database name is checked in its raw form, so `my%40db` and `my%3Adb` are accepted and a raw `@` or `:` in it is rejected (`postgresql://us/er:SECRETq7?sslmode=require` is rejected without a fragment) | `test_settings.py` |
 | Round 2, remaining minors: `docs/NEXT_PHASE_HANDOFF.md` quoted a stale test count and now quotes the `check-fix2.txt` count (289); the duplicated `u:p?w@/db` test case was replaced by `u:p?w@127.0.0.1/d`; the TLS and "every URL" claims in `LOCAL_SETUP.md` and here now hold for values as well as keys | `check-fix2.txt` |
 

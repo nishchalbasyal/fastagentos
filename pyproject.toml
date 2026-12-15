@@ -47,7 +47,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "RUF"]
 python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["backend/agentos", "tests"]
+files = ["backend/agentos", "database/migrations/env.py", "tests"]
 mypy_path = "backend"
 
 [tool.pytest.ini_options]

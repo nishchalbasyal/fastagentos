@@ -9,6 +9,8 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import create_engine as create_sync_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -106,6 +108,15 @@ def fresh_db_url(pg_admin_url: str) -> Iterator[str]:
         with admin_engine.connect() as connection:
             connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)')
         admin_engine.dispose()
+
+
+@pytest.fixture
+def migrated_db_url(fresh_db_url: str) -> str:
+    """Return a fresh database upgraded to the latest Alembic revision."""
+    config = Config(_REPO_ROOT / "alembic.ini")
+    config.attributes["database_url"] = fresh_db_url
+    command.upgrade(config, "head")
+    return fresh_db_url
 
 
 @pytest.fixture

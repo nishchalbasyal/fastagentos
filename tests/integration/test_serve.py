@@ -1,41 +1,71 @@
-import os
 import socket
-import subprocess
-import sys
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
 
+from tests.integration.serve_helper import free_port, running_server
 
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+_UNAVAILABLE = {"status": "error", "database": "unavailable"}
+
+
+def _get_health(port: int) -> tuple[httpx.Response, float]:
+    started = time.monotonic()
+    response = httpx.get(f"http://127.0.0.1:{port}/api/health", timeout=10)
+    return response, time.monotonic() - started
 
 
 def test_agentos_serve_reports_database_ok(migrated_db_url: str, tmp_path: Path) -> None:
-    port = _free_port()
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("POSTGRES_", "AGENTOS_"))
-    }
-    env["AGENTOS_DATABASE_URL"] = migrated_db_url
-    executable = Path(sys.executable).parent / "agentos"
-    proc = subprocess.Popen([str(executable), "serve", "--port", str(port)], cwd=tmp_path, env=env)
-    try:
-        response: httpx.Response | None = None
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
+    with running_server(migrated_db_url, tmp_path) as port:
+        response, _ = _get_health(port)
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "database": "ok"}
+
+
+def test_serve_starts_and_reports_503_when_database_port_is_closed(tmp_path: Path) -> None:
+    url = f"postgresql+psycopg://u:p@127.0.0.1:{free_port()}/db"
+    with running_server(url, tmp_path) as port:
+        response, elapsed = _get_health(port)
+    assert response.status_code == 503
+    assert response.json() == _UNAVAILABLE
+    assert elapsed < 3
+
+
+@contextmanager
+def _silent_server() -> Iterator[int]:
+    """A local TCP server that accepts connections and never answers."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    held: list[socket.socket] = []
+
+    def accept_forever() -> None:
+        while True:
             try:
-                response = httpx.get(f"http://127.0.0.1:{port}/api/health", timeout=3)
-                break
-            except httpx.TransportError:
-                time.sleep(0.2)
-        assert response is not None
-        assert response.status_code == 200
-        assert response.json() == {"status": "ok", "database": "ok"}
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            held.append(connection)
+
+    thread = threading.Thread(target=accept_forever, daemon=True)
+    thread.start()
+    try:
+        yield int(listener.getsockname()[1])
     finally:
-        proc.terminate()
-        proc.wait(10)
+        listener.close()
+        for connection in held:
+            connection.close()
+        thread.join(5)
+
+
+def test_serve_reports_503_within_3s_when_database_hangs(tmp_path: Path) -> None:
+    with _silent_server() as db_port:
+        url = f"postgresql+psycopg://u:p@127.0.0.1:{db_port}/db"
+        with running_server(url, tmp_path) as port:
+            response, elapsed = _get_health(port)
+    assert response.status_code == 503
+    assert response.json() == _UNAVAILABLE
+    assert elapsed < 3

@@ -1,6 +1,6 @@
 # Local setup
 
-This covers what exists today (Phase 1): the PostgreSQL database and its backup and restore scripts. The AgentOS application itself does not exist yet. See [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
+This covers what exists today: the PostgreSQL database with its backup and restore scripts (Phase 1), and the Python backend foundation (M2.1): migrations, the event bus and `agentos serve`. There is no web UI yet. See [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
 
 ## Prerequisites
 
@@ -10,8 +10,9 @@ This covers what exists today (Phase 1): the PostgreSQL database and its backup 
 | git | repository and worktree management | `git --version` |
 | `openssl` | generates the database password | `openssl version` |
 | Python 3 (any 3.x) | runs `scripts/check_doc_links.py` | `python3 --version` |
+| `uv` and Python 3.13 | the backend and its tests (the host's default Python is not used) | `uv --version`, `uv python install 3.13` |
 
-Phase 2 adds Python 3.13 (through `uv`) and Node.js for the web UI. See [NEXT_PHASE_HANDOFF.md](../NEXT_PHASE_HANDOFF.md).
+The web UI (Node.js) arrives later in Phase 2. See [NEXT_PHASE_HANDOFF.md](../NEXT_PHASE_HANDOFF.md).
 
 ## First start
 
@@ -28,6 +29,28 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
 Data lives in the Docker volume `agentos_pgdata`. It survives `docker compose down` and restarts. **`docker compose down -v` deletes it.**
+
+## Running the backend
+
+Run these from the **repository root**: the backend reads `.env` from the current directory.
+
+```bash
+uv sync                        # install the locked dependencies into .venv
+uv run alembic upgrade head    # create the tables (uv run alembic downgrade base removes them)
+uv run agentos serve           # API on 127.0.0.1:58780 (AGENTOS_API_PORT or --port)
+curl -s http://127.0.0.1:58780/api/health    # {"status":"ok","database":"ok"}
+```
+
+`agentos serve` binds to `127.0.0.1` only and has no host option. If the database is down it still starts, and `/api/health` answers 503. Empty `AGENTOS_DATABASE_URL` and `AGENTOS_HOME` values in `.env` mean "not set": the database URL is built from the `POSTGRES_*` values and the home is `~/.agentos`.
+
+## Checks
+
+```bash
+scripts/check.sh               # ruff, ruff format, mypy, import-linter, doc links, pytest
+scripts/check.sh -k events     # extra arguments go to pytest
+```
+
+The integration tests start their own throwaway PostgreSQL (compose project `agentos-test`, port 55440) and remove it afterwards. They never use your database or `.env`. Docker must be running.
 
 ## Changing the port
 
@@ -64,7 +87,7 @@ Then put the same value in `.env` as `POSTGRES_PASSWORD`. The `\password` prompt
 
 ## Using a remote PostgreSQL instead
 
-From Phase 2 the backend reads `AGENTOS_DATABASE_URL`. When it is set, the local Docker database is not needed, and the schema and migrations are the same. Use `sslmode=require` (or stricter) for any non-local server.
+The backend reads `AGENTOS_DATABASE_URL`. When it is set, the local Docker database is not needed, and the schema and migrations are the same. A non-local host without `sslmode=require` (or stricter) is rejected as a configuration error.
 
 ## Verifying the foundation
 
@@ -72,4 +95,4 @@ From Phase 2 the backend reads `AGENTOS_DATABASE_URL`. When it is set, the local
 bash scripts/verify-foundation.sh
 ```
 
-This runs every Phase 1 check against an isolated, throwaway database (project `agentos-verify`, port 55439). Your real database and `.env` are never touched. Expected last line: `ALL CHECKS PASSED`.
+This runs every Phase 1 check (and must stay green) against an isolated, throwaway database (project `agentos-verify`, port 55439). Your real database and `.env` are never touched. Expected last line: `ALL CHECKS PASSED`.

@@ -2,10 +2,10 @@
 
 This document is the **source of truth** for what exists. Every claim below is backed by a file in the repository or by a command whose output is recorded in §10. Anything not listed as implemented is **planned only**.
 
-- **Last updated:** 2026-12-14
+- **Last updated:** 2026-12-15
 - **Phase:** 1 (architecture and foundation): **complete**
-- **Phase 2:** not started
-- **Next milestone:** M2.1 Foundation ([NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md)); plan: [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md), not started
+- **Phase 2:** in progress. **M2.1 Foundation: complete** (2026-12-15), on branch `m2.1-foundation` (not merged to `main`)
+- **Next milestone:** M2.2 Session Manager ([NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md)); no plan written yet
 
 ## 1. Current state in one paragraph
 
@@ -16,7 +16,13 @@ The repository holds:
 - one reference agent package with integrity checksums;
 - a verification script that tests all of the above.
 
-There is **no application code yet**. That means no Python package, no API, no web app, no agents running, and no migrations. Phase 1 is committed as one commit on `main` (local only, not pushed).
+Since M2.1 (branch `m2.1-foundation`, 8 commits after Phase 1) it also holds the Python backend foundation:
+- the `agentos` package (`backend/agentos/`): settings, UUIDv7 ids, errors and a clock (`core`); an async PostgreSQL engine; the `EventBus` with transactional persistence; and `agentos serve` with `GET /api/health`;
+- the first Alembic migration (`projects`, `events`, `user_settings`), with an append-only `events` table;
+- 88 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
+- import-linter rules for the module layers, the SDK boundary and the Docker boundary ([ADR 0012](decisions/0012-python-tooling-and-ids.md)).
+
+There is **still no web app, no pillar and no agent running**. Phase 1 is one commit on `main`; M2.1 is local only, not pushed.
 
 ## 2. Completed in Phase 1
 
@@ -51,7 +57,6 @@ These are **designed, not built**. Each one maps to a roadmap milestone:
 
 | Component | Milestone |
 |---|---|
-| Python project, settings, storage, first migration, EventBus, `/api/health` | M2.1 |
 | Session Manager pillar, `AgentRuntime` adapter (Claude Agent SDK), SDK-in-container probe | M2.2 |
 | MultiAgent Manager pillar, local package installer and registry (reference package only) | M2.3 |
 | Repo Manager pillar | M2.4 |
@@ -66,7 +71,7 @@ These are **designed, not built**. Each one maps to a roadmap milestone:
 | AgentOS Hub | Phase 3 |
 | Hub integration (pull, publish, update) | Phase 4 |
 
-The folders `apps/web/`, `backend/`, `database/migrations/` and `tests/` contain only a README that describes their planned contents.
+Done in M2.1 and therefore no longer planned: the Python project, settings, storage, the first migration (3 of the 33 tables), the EventBus and `/api/health`. The other 30 tables arrive with the milestone that owns them. `apps/web/` and `agent_templates/` still hold only a README.
 
 ## 4. Files
 
@@ -77,16 +82,24 @@ The folders `apps/web/`, `backend/`, `database/migrations/` and `tests/` contain
 | `docker-compose.yml` | PostgreSQL service |
 | `scripts/init-env.sh` | Create `.env` with a generated password |
 | `scripts/db-backup.sh`, `scripts/db-restore.sh` | Backup and restore |
-| `scripts/verify-foundation.sh` | Phase 1 test harness (14 checks, selective mode) |
+| `scripts/verify-foundation.sh` | Phase 1 test harness (14 checks, selective mode); still green after M2.1 |
+| `scripts/check.sh` | M2.1: ruff, ruff format, mypy, import-linter, doc links, pytest (extra arguments go to pytest) |
 | `scripts/check_doc_links.py` | Markdown link and anchor checker (standard library only) |
 | `scripts/probe-isolation.sh` | Docker isolation platform probe |
 | `docs/*.md` (15) | Architecture documents: the 11 required + `README.md`, `CORE_PILLARS.md`, `ISOLATION_ARCHITECTURE.md`, `RESOURCE_AND_DEVICE_MANAGEMENT.md` |
-| `docs/decisions/` | ADRs 0001–0011 + index |
+| `docs/decisions/` | ADRs 0001–0012 + index |
 | `docs/development/LOCAL_SETUP.md` | Local setup guide |
 | `docs/design/` | Owner's screen designs: 7 notes, 3 images saved (project workspace, import dialog, run activity). The Workforce, Agent library, Resources, limits-dialog, New project and Agent details images were shared in chat only and are described in text. |
 | `docs/superpowers/specs/`, `docs/superpowers/plans/` | Phase 1 design and plan; the M2.1 plan |
 | `agent_templates/frontend-developer/` | Reference package (13 files incl. `CHECKSUMS`) |
-| `apps/web/`, `backend/`, `database/migrations/`, `tests/`, `agent_templates/` | README placeholders describing planned contents |
+| `pyproject.toml`, `uv.lock`, `.python-version` | M2.1: package `agentos` 0.1.0, Python `>=3.13,<3.14` (pinned `3.13`), hatchling build, pinned dependencies, tool configuration |
+| `backend/agentos/core/` | `settings.py`, `ids.py` (UUIDv7), `errors.py`, `clock.py` |
+| `backend/agentos/infrastructure/storage/postgres/` | `engine.py` (async engine), `models.py` (`projects`, `events`, `user_settings`) |
+| `backend/agentos/infrastructure/events/` | `bus.py` (EventBus), `model.py` (event envelope), `redaction.py` |
+| `backend/agentos/api/`, `backend/agentos/cli.py` | FastAPI app with `/api/health` and the trusted-host guard; the `agentos serve` command |
+| `alembic.ini`, `database/migrations/` | Alembic setup and revision `0001` |
+| `tests/unit/`, `tests/integration/` | 88 tests; integration tests use an isolated compose project (`agentos-test`, port 55440) |
+| `apps/web/`, `agent_templates/` | README placeholders describing planned contents |
 
 ## 5. Environment and dependencies
 
@@ -103,9 +116,14 @@ The folders `apps/web/`, `backend/`, `database/migrations/` and `tests/` contain
 | git | 2.50.1 |
 | Not installed | `pnpm`, `psql` (the database scripts run `psql`, `pg_dump` and `pg_restore` inside the container, so no host client is needed) |
 
-**Runtime dependencies used today:** Docker and Docker Compose, bash, Python 3 (standard library only, for the link checker), `openssl`, `shasum`. Images: `postgres:18-alpine`, `alpine/socat` and `python:3.13-alpine` (the last two only for the probe and the YAML check).
+**Runtime dependencies used today:** Docker and Docker Compose, bash, Python 3 (standard library only, for the link checker), `openssl`, `shasum`, and, since M2.1, `uv` with Python 3.13. Images: `postgres:18-alpine`, `alpine/socat` and `python:3.13-alpine` (the last two only for the probe and the YAML check).
 
-**Dependencies chosen for Phase 2:** they are not installed yet. Versions were checked on PyPI and npm on 2026-12-14. Pins are listed in [SYSTEM_ARCHITECTURE.md §12](SYSTEM_ARCHITECTURE.md#12-technology-stack).
+**Python dependencies installed in M2.1** (pinned in `pyproject.toml`, locked in `uv.lock`; checked on PyPI 2026-12-14):
+- runtime: `fastapi` 0.168.1, `uvicorn` 0.57.0, `sqlalchemy` 2.1.10, `alembic` 1.20.1, `psycopg[binary]` 3.3.10, `pydantic` 2.14.4, `pydantic-settings` 2.16.4, `pyyaml` 6.0.4;
+- dev: `pytest` 9.2.0, `pytest-asyncio` 1.5.0, `httpx` 0.29.0, `ruff` 0.17.7, `mypy` 2.4.1, `import-linter` 2.17;
+- build: `hatchling` 1.33.0.
+
+**Still not installed:** `claude-agent-sdk` (added in M2.2), a Docker client library, `psutil`, and all frontend dependencies. Pins for them are in [SYSTEM_ARCHITECTURE.md §12](SYSTEM_ARCHITECTURE.md#12-technology-stack).
 
 ## 6. Commands
 
@@ -120,6 +138,17 @@ bash scripts/verify-foundation.sh <check>…   # selected checks only
 bash scripts/probe-isolation.sh              # Docker isolation platform probe
 python3 scripts/check_doc_links.py [root]    # Markdown link + anchor check
 ```
+
+M2.1 commands (run from the repository root, with the developer database up):
+
+```bash
+uv sync                                      # install the locked dependencies into .venv
+uv run alembic upgrade head                  # create or update the schema (alembic downgrade base removes it)
+uv run agentos serve                         # API on 127.0.0.1:${AGENTOS_API_PORT:-58780}; GET /api/health
+scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc links, pytest (88 tests)
+```
+
+`scripts/check.sh` starts its own database (compose project `agentos-test`, port 55440) and removes it afterwards.
 
 `verify-foundation.sh` never touches the developer's own database or `.env`. It uses Compose project `agentos-verify` with a temporary env file, and removes its containers and volumes on exit.
 
@@ -152,9 +181,25 @@ Implementation decisions made during Phase 1:
 - Hub verification is **static only**. Benchmarks run on users' machines and are reported with their provenance.
 - The link checker validates cross-file heading anchors (added at the end of Phase 1, test-first).
 
+Implementation decisions made in M2.1 (details in [ADR 0012](decisions/0012-python-tooling-and-ids.md)):
+- **hatchling 1.33.0** builds the package from `backend/`; **import-linter 2.17** enforces the module rules; both are now chosen (SYSTEM_ARCHITECTURE §12).
+- **UUIDv7 is generated in-house** (Python 3.13 has no `uuid.uuid7`), and replaced by the standard library on Python 3.14.
+- **`events` is append-only by trigger**: UPDATE and TRUNCATE are rejected, DELETE only as a cascade from `projects` or inside a retention transaction that sets `agentos.events_retention`.
+- **Event ids are assigned in commit order** by a transaction-scoped advisory lock taken on the first `record` call, so `replay(after_id=n)` never skips an event. Event-writing transactions are serialised.
+- **An empty `AGENTOS_DATABASE_URL` or `AGENTOS_HOME` in `.env` means unset.** The URL is then assembled from `POSTGRES_*` with the password percent-encoded. A non-loopback host needs `sslmode=require` or stricter.
+- **`agentos serve` binds `127.0.0.1` only** (no host option) and rejects a foreign `Host` header with 400. The server starts even when the database is down, and `/api/health` then answers 503 without exception text.
+- **`.env` is read from the current directory**, so run the commands from the repository root.
+
 ## 9. Known issues and risks
 
-- **Python version.** The host default is 3.15.2, and the SDK declares support up to 3.13. Phase 2 must run under the uv-managed 3.13.18 (`requires-python = ">=3.13,<3.14"`), never the host default.
+- **Python version.** The host default is 3.15.2, and the SDK declares support up to 3.13. Phase 2 runs under the uv-managed 3.13.18 (`requires-python = ">=3.13,<3.14"`, `.python-version` = `3.13`), never the host default.
+- **Three import rules are not yet enforced** (listed in [ADR 0012](decisions/0012-python-tooling-and-ids.md), from SYSTEM_ARCHITECTURE §4). They need modules that do not exist yet:
+  - pillar-to-pillar imports only through `interface`: M2.3, when a second pillar exists;
+  - `runner` imports only `core` and the SDK: M2.7;
+  - `services.packages` never reads privacy class P tables: M2.3.
+- **Event appends are serialised** by one advisory lock, which is fine for a single-user local application. Record events as the last step of a transaction, and never hold the transaction across a model call.
+- **`/api/health` has no authentication.** It is safe only because the server binds to `127.0.0.1` and checks the `Host` header. Authentication for the real API is M2.9.
+- **M2.1 is not merged.** It lives on branch `m2.1-foundation`; merging to `main` is the owner's decision.
 - **Unverified SDK behaviour, to check early (the SDK-in-container probe in M2.2, then M2.7):**
   - how package Skills load when `setting_sources=[]`;
   - the SDK's bundled CLI binary running in a linux/arm64 container through the gateway;
@@ -174,9 +219,11 @@ Implementation decisions made during Phase 1:
 
 ## 10. Verification results
 
-Run on 2026-12-14 on the development machine (Docker 29.9.3, Darwin arm64). After each run, `docker ps -a`, `docker volume ls` and `docker network ls` showed no leftover `agentos-verify` or `agentos-probe` resources.
+§10.1 to §10.3 were run on 2026-12-14 (Phase 1) on the development machine (Docker 29.9.3, Darwin arm64). After each run, `docker ps -a`, `docker volume ls` and `docker network ls` showed no leftover `agentos-verify` or `agentos-probe` resources. §10.4 to §10.8 are the M2.1 acceptance run on 2026-12-15, on the same machine, from the repository root on branch `m2.1-foundation` (HEAD `9fb4f72`, clean working tree).
 
 ### 10.1 `bash scripts/verify-foundation.sh` (exit 0)
+
+Phase 1 run, 2026-12-14. It was re-run for M2.1 on 2026-12-15 with the same result: 14 `PASS` lines and `ALL CHECKS PASSED`, exit 0 (§10.4).
 
 ```text
 PASS link_checker_detects_broken
@@ -240,6 +287,55 @@ Control run (earlier the same day): the internet check on Docker's default bridg
 | `###` table headings in DATABASE_SCHEMA vs ownership table in CORE_PILLARS | 33 = 33, identical sets |
 | `stateDiagram-v2` diagrams in AGENT_LIFECYCLE | 5 |
 
+### 10.4 M2.1 acceptance: `scripts/check.sh` (exit 0) and `bash scripts/verify-foundation.sh` (exit 0)
+
+`scripts/check.sh`, in order:
+
+```text
+All checks passed!                                  # ruff check backend tests database
+45 files already formatted                          # ruff format --check
+Success: no issues found in 41 source files         # mypy (strict)
+Analyzed 39 files, 56 dependencies.                 # lint-imports
+Contracts: 3 kept, 0 broken.
+============================= 88 passed in 10.75s ==============================
+```
+
+The three contracts: layers point downward and `core` imports nothing from `agentos`; only `infrastructure.runtime.claude` imports `claude_agent_sdk`; only `infrastructure.isolation` talks to Docker. The doc-link check (`scripts/check_doc_links.py .`) is part of the script and passed.
+
+The 88 tests, by file: `integration/test_engine.py` 4, `test_event_bus.py` 10, `test_migrations.py` 13, `test_serve.py` 1; `unit/api/test_health.py` 2, `core/test_clock.py` 2, `core/test_ids.py` 4, `core/test_settings.py` 28, `events/test_event_model.py` 8, `events/test_redaction.py` 3, `test_cli.py` 5, `test_import_rules.py` 6, `test_package.py` 2. Platform: Python 3.13.18, pytest 9.2.0, pytest-asyncio 1.5.0.
+
+`bash scripts/verify-foundation.sh`: 14 `PASS` lines (the same checks as §10.1) and `ALL CHECKS PASSED`, exit 0.
+
+### 10.5 No leftover test containers
+
+`docker ps -a --format '{{.Names}}' | grep -E 'agentos-(test|verify)'` printed nothing (grep exit 1) after both runs.
+
+### 10.6 Developer database: migrate, serve, health, downgrade, upgrade
+
+Run against the developer database (compose project `agentos`, container `agentos-postgres-1`, healthy, port 55432). `scripts/init-env.sh` printed `.env already exists; leaving it unchanged.` and did not overwrite `.env`.
+
+| Step | Result |
+|---|---|
+| `docker compose up -d --wait` | container `Healthy` |
+| Row counts before the downgrade (`projects`, `events`, `user_settings`) | `0 0 0` |
+| `uv run alembic upgrade head` | exit 0 (already at head) |
+| `uv run agentos serve` (port 58780 was free; server PID 63308) | `Uvicorn running on http://127.0.0.1:58780` |
+| `curl -s http://127.0.0.1:58780/api/health` | `{"status":"ok","database":"ok"}`, HTTP 200 |
+| Stop the server by PID | log ended with `Application shutdown complete.`; both PIDs gone, nothing listening on 58780 |
+| `uv run alembic downgrade base` | exit 0 |
+| `uv run alembic upgrade head` | exit 0 |
+| `uv run alembic current` | `0001 (head)` |
+
+The downgrade was run only after the three tables were confirmed empty. The developer database is left running at revision `0001 (head)`.
+
+### 10.7 What the M2.1 tests cover
+
+Each of these is a named test in the 88 above (see `tests/`): the empty-variable and special-character-password cases for settings; migrations up and down and `compare_metadata == []`; the append-only triggers on `events`; concurrent transactions that commit out of order, with `replay(after_id=n)` skipping nothing; `503` with the fixed body `{"status":"error","database":"unavailable"}` (within 3 s, no host in it) when the database is down; `400` for a foreign `Host` header; and `test_import_rules`, which copies the package, adds one violating module and checks that the import-linter fails (and passes for the allowed SDK import).
+
+### 10.8 Raw outputs
+
+The full command outputs of the 2026-12-15 run are kept outside git, in `.superpowers/sdd/2026-12-14-m2.1-foundation/task-7-acceptance/` (checked for secrets before they were summarised here).
+
 ## 11. Next milestone
 
-**M2.1 Foundation.** Exact steps and acceptance criteria are in [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m21-foundation-exact-starting-steps). The implementation plan is [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md). Its prerequisites (uv, Python 3.13, a first commit) are done. `bash scripts/verify-foundation.sh` was re-run on 2026-12-14 before planning: `ALL CHECKS PASSED`.
+**M2.2 Session Manager** (the first pillar). Scope, from [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) and [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m22-session-manager-starting-point): the `AgentRuntime` Protocol, `FakeRuntime` and `ClaudeRuntime` (`claude-agent-sdk` 0.2.193); the `sessions` and `checkpoints` tables; and the SDK-in-container probe. No M2.2 implementation plan exists yet: write it first (milestone plans live in `docs/superpowers/plans/`). M2.1 is complete: see §10.4 to §10.6 for the acceptance results.

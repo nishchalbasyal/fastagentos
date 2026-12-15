@@ -1,6 +1,6 @@
 # AgentOS — Database Schema (PostgreSQL)
 
-- **Status:** designed in Phase 1 (2026-12-14). **No tables exist yet.** Phase 2 milestone M2.1 writes the first Alembic revision from this document. **Decision record:** [ADR 0002](decisions/0002-postgresql-in-docker.md).
+- **Status:** designed in Phase 1 (2026-12-14). **Implemented so far (M2.1, 2026-12-15): `projects`, `events` and `user_settings`**, in Alembic revision `0001`; the other 30 tables are designed only and arrive with the milestone that owns them. **Decision record:** [ADR 0002](decisions/0002-postgresql-in-docker.md).
 - **Scope:** the **local AgentOS** database only. AgentOS Hub accounts, hosted packages and community data belong to the Hub's own database ([COMMUNITY_HUB_ARCHITECTURE.md](COMMUNITY_HUB_ARCHITECTURE.md)) and are **not** here.
 
 ## 1. Conventions
@@ -707,6 +707,8 @@ Never holds secrets. Model credentials come from the environment or `.env` and, 
 - **Cross-owner effects go through events or commands, never shared transactions.** For example, "task done" (Master Agent) and "workspace integrated" (Repo Manager) are two transactions linked by `repo.workspace.integrated`. Handlers are idempotent: re-applying the same event id is a no-op.
 - **Concurrency.** The scheduler takes `SELECT … FOR UPDATE SKIP LOCKED` on candidate `tasks` rows, so two ticks never dispatch the same task. Admission takes a transaction-scoped advisory lock, so allocations are computed serially.
 - **Immutability triggers:** `agent_versions` (only `status` may change), `events` and `access_audit_log` (no UPDATE or DELETE).
+- **`events` append lock (implemented in M2.1, [ADR 0012](decisions/0012-python-tooling-and-ids.md)).** `events.id` is a sequence, which hands out ids in call order, not commit order. So the `EventBus` takes a transaction-scoped advisory lock (`pg_advisory_xact_lock`) on the first `record` call of a transaction. Event-writing transactions are therefore serialised, ids follow commit order, and a consumer that resumes with `replay(after_id=n)` never skips an event. Record events as the last step of a transaction.
+- **`events` retention setting (implemented in M2.1).** The `events` triggers reject UPDATE and TRUNCATE. DELETE is allowed only as a foreign-key cascade from `projects`, or inside a transaction that ran `SET LOCAL agentos.events_retention = 'on'`. The future retention job must use that setting.
 
 ## 5. Connection handling
 

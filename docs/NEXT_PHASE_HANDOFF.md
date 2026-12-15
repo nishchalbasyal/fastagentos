@@ -1,13 +1,14 @@
-# Next Phase Handoff: Phase 2, Milestone M2.1
+# Next Phase Handoff: Phase 2, Milestone M2.2
 
-- **Written:** 2026-12-14, at the end of Phase 1.
-- **Next action:** execute the **M2.1 Foundation** plan, [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md) (written 2026-12-14, not started; no code exists yet). It turns §3 below into 8 test-first tasks. **Execute it subagent-driven** (owner's choice, 2026-12-14) with the `superpowers:subagent-driven-development` skill: a fresh implementer and a fresh reviewer per task.
+- **Written:** 2026-12-15, at the end of M2.1 (Foundation).
+- **State:** M2.1 is complete and verified on branch `m2.1-foundation` (8 commits after Phase 1, not merged to `main`). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §10.4 to §10.6 for the acceptance results.
+- **Next action:** write the **M2.2 Session Manager** implementation plan (`docs/superpowers/plans/`, in the same test-first task format as [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md)), then execute it. The owner chose subagent-driven execution for M2.1 (`superpowers:subagent-driven-development`: a fresh implementer and a fresh reviewer per task); confirm the choice for M2.2.
 
 ## 1. Before changing anything
 
 1. Read [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md): what exists, what was verified, known issues.
 2. Inspect the actual repository (`git status`, `ls`). Do not trust this document over the files.
-3. Run `bash scripts/verify-foundation.sh`. It must print `ALL CHECKS PASSED`. If it does not, fix that first.
+3. Run `bash scripts/verify-foundation.sh` (it must print `ALL CHECKS PASSED`) and `scripts/check.sh` (it must exit 0; 88 tests passed at the end of M2.1). If either fails, fix that first.
 4. Read in this order:
    1. [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md);
    2. [CORE_PILLARS.md](CORE_PILLARS.md);
@@ -31,59 +32,38 @@
 - **Owner priority (2026-12-14):** build the five pillars first. The only specialist in Phase 2 is the reference `frontend-developer` package until M2.12, and until M2.7 specialists run only against `FakeRuntime` ([DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md#phase-2-local-agentos-core)).
 - Private and community separation by construction ([ADR 0006](decisions/0006-private-and-community-experience-separation.md)). The package format with `CHECKSUMS` ([ADR 0007](decisions/0007-agent-package-format.md)). The Hub is separate and never executes ([ADR 0008](decisions/0008-community-distribution-via-hub.md)).
 
-## 3. M2.1 Foundation: exact starting steps
+## 3. M2.2 Session Manager: starting point
 
-The step-by-step plan is [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md). Package versions were re-checked on PyPI on 2026-12-14 (unchanged; `hatchling` 1.33.0 and `import-linter` 2.17 chosen). The `events` trigger design and the import-linter contract syntax were probed on 2026-12-14. Follow the plan; this section is the summary.
+The roadmap row is [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) (M2.2). The pillar's responsibilities and interfaces are in [CORE_PILLARS.md](CORE_PILLARS.md); its tables are in [DATABASE_SCHEMA.md §3.4](DATABASE_SCHEMA.md#34-session-manager-sessions-and-environments).
 
-**Prerequisites: done (2026-12-14).** `uv` 0.13.15 was installed with Homebrew, and Python 3.13.18 with `uv python install 3.13`. The host default Python stays 3.15.2; always use the uv-managed 3.13. Phase 1 is committed on `main`.
+**What M2.2 builds** (from the roadmap):
+- the `AgentRuntime` Protocol, `FakeRuntime`, and `ClaudeRuntime` on `claude-agent-sdk` 0.2.193 (add the dependency now; version re-check on PyPI first);
+- the `sessions` and `checkpoints` tables (a new Alembic revision `0002`);
+- host sessions with `tools=[]`, `setting_sources=[]`, a per-session `CLAUDE_CONFIG_DIR`, `output_format`, `max_turns`, `max_budget_usd`;
+- the **SDK-in-container probe** `scripts/probe-sdk-container.sh`: the SDK's CLI in a linux/arm64 container reaching the model through a minimal host proxy, with streaming.
 
-```bash
-# 1. Tooling: already done on this machine (shown for a new machine)
-brew install uv
-uv python install 3.13
+**Acceptance** (from the roadmap):
+- unit tests with `FakeRuntime`: completion, failure, budget, checkpoint;
+- opt-in real test: one structured-output call within a budget, with the cost recorded;
+- opt-in probe passes (this retires the biggest isolation risk early);
+- a measured cost and latency note in the status document.
 
-# 2. Database for development
-scripts/init-env.sh                  # creates .env if absent
-docker compose up -d --wait
-```
+**What M2.1 left for you to use:**
+- `agentos.core`: `Settings` (`load_settings()`), UUIDv7 `new_id()`, errors, clock. `.env` is read from the current directory, so run from the repository root.
+- `agentos.infrastructure.storage.postgres`: the async engine and the SQLAlchemy models for `projects`, `events`, `user_settings`.
+- `agentos.infrastructure.events`: `EventBus`. One transaction per state change: write the state and call `record` for its event in the same transaction, and record events as the **last** step (the append lock is held until commit).
+- Alembic: revision `0001`, `alembic.ini`, `database/migrations/`. Add `0002`; never edit `0001`. Tests check `compare_metadata == []`, so models and revision must agree.
+- Tests: `tests/integration/conftest.py` provides an isolated database (compose project `agentos-test`, port 55440). Integration tests are marked automatically. Test code is fully typed (mypy strict covers `tests/`).
+- Import rules ([ADR 0012](decisions/0012-python-tooling-and-ids.md)): `claude_agent_sdk` may be imported only in `agentos/infrastructure/runtime/claude/`; the layers contract already names `pillars`, `services` and `infrastructure.runtime`. Add the new modules inside those packages.
 
-3. Create the root `pyproject.toml` with:
-   - `name = "agentos"`, `requires-python = ">=3.13,<3.14"`;
-   - a build backend that packages `backend/agentos` (for example `hatchling`; its version has **not** been checked yet, so check it on PyPI and record the choice);
-   - runtime dependencies pinned to the verified versions in [SYSTEM_ARCHITECTURE.md §12](SYSTEM_ARCHITECTURE.md#12-technology-stack):
-     - `fastapi==0.168.1`
-     - `uvicorn==0.57.0`
-     - `sqlalchemy==2.1.10`
-     - `alembic==1.20.1`
-     - `psycopg[binary]==3.3.10`
-     - `pydantic==2.14.4`
-     - `pydantic-settings==2.16.4`
-     - `pyyaml==6.0.4`
-   - dev dependencies:
-     - `pytest==9.2.0`
-     - `pytest-asyncio==1.5.0`
-     - `httpx==0.29.0`
-     - `ruff==0.17.7`
-     - `mypy==2.4.1`
-     - an import-linter (choose and version-check it; add an ADR note).
+**Decide while writing the M2.2 plan:**
+- **Foreign keys to tables that do not exist yet.** `sessions` references `tasks`, `agent_instances`, `execution_grants`, `resource_allocations` and `workspaces`, which belong to M2.3 to M2.8. The docs say each milestone adds its own tables, but do not say how to handle these references. Options: create the columns without the foreign keys now and add them in the owning milestone's revision, or create the referenced tables early. Record the choice in an ADR.
+- Default model per role, host mode ([IMPLEMENTATION_STATUS.md §7](IMPLEMENTATION_STATUS.md#7-open-decisions-owner) item 7).
+- Which SDK settings the real test needs, and how an API key reaches the host process without being printed or stored in `events` (the existing redaction in `agentos.infrastructure.events.redaction` is the pattern).
 
-   Re-check versions on PyPI on the day: prefer the newest patch releases if they appeared. Commit `uv.lock`.
-
-   `claude-agent-sdk` is **not** added until M2.2.
-4. Create `backend/agentos/core/` (settings via `pydantic-settings` reading the variables in `.env.example`; UUIDv7; errors; clock) and `backend/agentos/infrastructure/storage/postgres/` (async engine per [DATABASE_SCHEMA.md §5](DATABASE_SCHEMA.md#5-connection-handling)).
-5. Alembic setup. `database/migrations/` already contains a `README.md`, so create `alembic.ini` and `database/migrations/env.py` and `script.py.mako` by hand (or run `alembic init` into a temporary directory and move the files). Point `script_location = database/migrations`. Write the first revision: `events`, `user_settings`, `projects`, exactly as in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md), including the append-only trigger on `events`.
-6. Build `agentos.infrastructure.events.EventBus` with transactional persistence ([DATABASE_SCHEMA.md §4](DATABASE_SCHEMA.md#4-transactions-and-consistency)).
-7. Build `agentos serve`: FastAPI on `127.0.0.1:${AGENTOS_API_PORT}` with `GET /api/health` returning `{"status":"ok","database":"ok"}` (and `503` if the DB is down).
-8. Tests:
-   - `tests/unit/` for settings, ids and the event envelope;
-   - `tests/integration/` running migrations up and down plus the event persistence round-trip, against an **isolated** compose project, as in `verify-foundation.sh`, so the developer's real database is never touched.
-9. Add `scripts/check.sh` (ruff, mypy, pytest). Update `IMPLEMENTATION_STATUS.md` with the real outputs.
-
-**M2.1 is done when:**
+**M2.2 is done when:**
 - `scripts/check.sh` is green;
-- migrations go up and down cleanly;
-- `/api/health` reports the database ok;
-- the import-linter enforces the rules;
+- the roadmap acceptance above is met, with the opt-in tests and the probe actually run and their outputs recorded in the status document;
 - `verify-foundation.sh` is still green;
 - the status document is updated.
 
@@ -95,7 +75,7 @@ These are listed in [IMPLEMENTATION_STATUS.md §7](IMPLEMENTATION_STATUS.md#7-op
 3. The final product name.
 4. The legal review of the SDK's terms before any distribution.
 
-Nothing blocks M2.1 now.
+Nothing blocks M2.2 now, except that the first model call in the opt-in tests needs a Claude API key (or a provider credential) in the environment. Do not put it in `.env.example`.
 
 ## 5. Working rules for every future phase
 

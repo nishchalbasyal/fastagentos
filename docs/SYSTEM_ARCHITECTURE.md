@@ -1,6 +1,6 @@
 # AgentOS — System Architecture
 
-- **Status:** designed in Phase 1 (2026-12-14). **Nothing in this document is implemented yet** except the PostgreSQL container and its scripts. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+- **Status:** designed in Phase 1 (2026-12-14). **Implemented so far (M2.1, 2026-12-15):** the PostgreSQL container and its scripts, `agentos.core`, the async storage engine, the first migration, the `EventBus`, `agentos serve` with `/api/health`, and import-linter enforcement of three of the §4 dependency rules. Everything else is designed only. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 - **Scope:** the local AgentOS application. The Hub is covered in [COMMUNITY_HUB_ARCHITECTURE.md](COMMUNITY_HUB_ARCHITECTURE.md).
 
 This is the map. Detail lives in the following documents. This file links to them instead of repeating them.
@@ -120,7 +120,7 @@ backend/agentos/
   runner/                  agentos-runner: the entrypoint INSIDE agent containers (its own small image)
 ```
 
-Dependency rules, to be enforced in Phase 2 by an import-linter test:
+Dependency rules, enforced by import-linter (`uv run lint-imports`, part of `scripts/check.sh`). M2.1 enforces the layers rule and the SDK and Docker boundaries; the other three are deferred ([ADR 0012](decisions/0012-python-tooling-and-ids.md)):
 
 | Rule | Reason |
 |---|---|
@@ -281,10 +281,13 @@ These versions were checked on 2026-12-14 against PyPI, npm and Docker Hub. Phas
 | Frontend build | vite / @vitejs/plugin-react / typescript | 8.4.3 / 6.3.1 / 7.0.2 |
 | Styling | tailwindcss / @tailwindcss/vite | 4.3.5 / 4.3.5 |
 
+**Decided in M2.1 (2026-12-15, [ADR 0012](decisions/0012-python-tooling-and-ids.md)):**
+- build backend: hatchling 1.33.0;
+- import-linter 2.17.
+
 **Libraries to decide in Phase 2 (not yet chosen):**
 - a Docker client: the official `docker` SDK versus `aiodocker` versus the CLI;
-- a host metrics library (`psutil` is the default candidate);
-- an import-linter.
+- a host metrics library (`psutil` is the default candidate).
 
 Each needs a version check and a one-line ADR note.
 

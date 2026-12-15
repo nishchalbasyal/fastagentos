@@ -17,6 +17,17 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def scrubbed_env(database_url: str) -> dict[str, str]:
+    """The current environment minus POSTGRES_*, AGENTOS_* and libpq PG* names, plus the URL."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("POSTGRES_", "AGENTOS_", "PG"))
+    }
+    env["AGENTOS_DATABASE_URL"] = database_url
+    return env
+
+
 def _tail(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")[-4000:]
 
@@ -25,17 +36,12 @@ def _tail(path: Path) -> str:
 def running_server(database_url: str, cwd: Path, *, startup_timeout: float = 15.0) -> Iterator[int]:
     """Run `agentos serve` against ``database_url`` and yield the port once it accepts TCP.
 
-    The environment is stripped of POSTGRES_* and AGENTOS_* variables and the process runs
+    The environment is stripped of POSTGRES_*, AGENTOS_* and PG* variables and the process runs
     in ``cwd``, so a developer's ``.env`` never applies. Fails with the captured output if
     the process exits early or never starts listening.
     """
     port = free_port()
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("POSTGRES_", "AGENTOS_"))
-    }
-    env["AGENTOS_DATABASE_URL"] = database_url
+    env = scrubbed_env(database_url)
     executable = Path(sys.executable).parent / "agentos"
     with tempfile.TemporaryDirectory() as log_dir:
         log = Path(log_dir) / "serve.log"

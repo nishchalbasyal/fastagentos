@@ -1,8 +1,9 @@
 """Runtime settings, read from the environment and an optional `.env` file."""
 
+import os
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote
 
 from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -10,7 +11,9 @@ from sqlalchemy.engine import URL, make_url
 
 from agentos.core.errors import ConfigurationError
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", ""})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+# libpq variables that can redirect the connection target; refused whatever their value.
+_LIBPQ_REDIRECT_ENV = ("PGHOST", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE")
 _STRICT_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
 _DRIVER_SCHEME = "postgresql+psycopg"
 _ACCEPTED_SCHEMES = ("postgresql", "postgres", _DRIVER_SCHEME)
@@ -46,6 +49,7 @@ class Settings(BaseSettings):
 
     def database_url(self) -> str:
         """The full `postgresql+psycopg://` URL, including the password. Never log it."""
+        self._check_libpq_environment()
         if self.database_url_override is not None:
             url = self._normalise(self.database_url_override.get_secret_value())
         else:
@@ -63,6 +67,15 @@ class Settings(BaseSettings):
         return url
 
     @staticmethod
+    def _check_libpq_environment() -> None:
+        present = sorted(name for name in _LIBPQ_REDIRECT_ENV if name in os.environ)
+        if present:
+            raise ConfigurationError(
+                f"{', '.join(present)} can redirect the database connection past the TLS "
+                "check; unset it and put the host in AGENTOS_DATABASE_URL or AGENTOS_DB_HOST."
+            )
+
+    @staticmethod
     def _normalise(url: str) -> str:
         scheme, sep, rest = url.partition("://")
         if not sep or scheme not in _ACCEPTED_SCHEMES:
@@ -73,37 +86,73 @@ class Settings(BaseSettings):
         return f"{_DRIVER_SCHEME}://{rest}"
 
     @staticmethod
+    def _query_values(parsed: URL, key: str) -> list[str]:
+        value = parsed.query.get(key, ())
+        return list((value,) if isinstance(value, str) else value)
+
+    @staticmethod
     def _parse(url: str) -> URL:
-        """Parse with the parser the driver uses, so the guard and the driver agree."""
+        """Parse with the parser the driver uses, so the guard and the driver agree.
+
+        Every rejection here is fragment-free: it never repeats any part of the URL.
+        """
+        invalid = ConfigurationError(
+            "AGENTOS_DATABASE_URL is not a valid URL; percent-encode special "
+            "characters in the user name and password."
+        )
+        # SQLAlchemy ends the password at the first raw "@"; a second one leaves password
+        # text in the host, path or query, which the driver would then print.
+        if url.partition("://")[2].count("@") > 1:
+            raise invalid
         try:
             parsed = make_url(url)
             port = parsed.port  # a bad port fails here, not later inside the driver
             if port is not None and not 1 <= port <= 65535:
                 raise ValueError
         except Exception:
-            raise ConfigurationError(
-                "AGENTOS_DATABASE_URL is not a valid URL; percent-encode special "
-                "characters in the user name and password."
-            ) from None
+            raise invalid from None
+        if "@" in (parsed.host or ""):
+            raise invalid
+        # SQLAlchemy drops blank values, so read the raw query to see every parameter name.
+        raw_keys = {key for key, _ in parse_qsl(url.partition("?")[2], keep_blank_values=True)}
+        for key in ("service", "servicefile"):
+            if key in raw_keys:
+                raise ConfigurationError(
+                    f"The {key} parameter is not allowed in AGENTOS_DATABASE_URL: it would "
+                    "take the host and TLS settings from a service file."
+                )
+        for key in ("host", "hostaddr"):
+            if any("@" in item for item in Settings._query_values(parsed, key)):
+                raise invalid
         return parsed
 
     @staticmethod
     def _check_tls(parsed: URL) -> None:
-        hosts: list[str] = [parsed.host or ""]
-        for key in ("host", "hostaddr"):
-            value = parsed.query.get(key, ())
-            for item in (value,) if isinstance(value, str) else value:
-                hosts.extend(item.split(","))
+        netloc_hosts = parsed.host.split(",") if parsed.host else []
+        query_hosts = [
+            item
+            for key in ("host", "hostaddr")
+            for value in Settings._query_values(parsed, key)
+            for item in value.split(",")
+        ]
+        named = netloc_hosts or [
+            item for value in Settings._query_values(parsed, "host") for item in value.split(",")
+        ]
+        # An empty entry means "libpq default", i.e. PGHOST or the local socket.
+        if not named or any(not item for item in (*netloc_hosts, *query_hosts)):
+            raise ConfigurationError(
+                "AGENTOS_DATABASE_URL must name the database host, with no empty entries."
+            )
         # A leading "/" is a Unix socket directory, which is local.
         remote = any(
-            host.lower() not in _LOOPBACK_HOSTS and not host.startswith("/") for host in hosts
+            host.lower() not in _LOOPBACK_HOSTS and not host.startswith("/")
+            for host in (*netloc_hosts, *query_hosts)
         )
         if not remote:
             return
-        modes = parsed.query.get("sslmode", ())
-        for mode in (modes,) if isinstance(modes, str) else modes:
-            if mode in _STRICT_SSLMODES:
-                return
+        modes = Settings._query_values(parsed, "sslmode")
+        if modes and all(mode in _STRICT_SSLMODES for mode in modes):
+            return
         raise ConfigurationError(
             "A database on a remote host requires TLS: put sslmode=require, "
             "verify-ca or verify-full in AGENTOS_DATABASE_URL."

@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from agentos.core.errors import AgentOSError
 from agentos.core.ids import new_id
 from agentos.infrastructure.events import (
     Event,
@@ -172,9 +173,9 @@ async def test_lagging_subscriber_gets_subscription_lagged(bus: EventBus) -> Non
 
     assert [await asyncio.wait_for(anext(healthy), timeout=2) for _ in range(3)] == stored
     with pytest.raises(SubscriptionLagged):
-        await anext(lagging)
+        await asyncio.wait_for(anext(lagging), timeout=2)
     with pytest.raises(SubscriptionLagged):
-        await anext(lagging)
+        await asyncio.wait_for(anext(lagging), timeout=2)
     assert len(await bus.replay()) == 3
 
     later = await _record(bus, _event())
@@ -189,6 +190,7 @@ async def test_close_wakes_a_waiting_consumer(bus: EventBus) -> None:
     sub = bus.subscribe()
     waiter = asyncio.create_task(anext(sub))
     await asyncio.sleep(0)
+    assert not waiter.done()
     sub.close()
     with pytest.raises(StopAsyncIteration):
         await asyncio.wait_for(waiter, timeout=2)
@@ -201,6 +203,8 @@ async def test_argument_validation(bus: EventBus) -> None:
         await bus.replay(limit=0)
     with pytest.raises(ValueError):
         await bus.replay(limit=10_001)
+    with pytest.raises(ValueError):
+        bus.subscribe(types="task.done")  # a bare str would be split into characters
 
 
 async def test_ids_follow_commit_order(bus: EventBus) -> None:
@@ -237,3 +241,55 @@ async def test_replay_resumes_after_cursor(bus: EventBus) -> None:
     stored = [await _record(bus, _event(payload={"n": n})) for n in range(5)]
     assert await bus.replay(after_id=stored[1].id) == stored[2:]
     assert await bus.replay(limit=2) == stored[:2]
+
+
+async def _assert_nothing_delivered_or_stored(bus: EventBus, sub: Subscription) -> None:
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(anext(sub), timeout=0.1)
+    sub.close()
+
+
+async def test_rollback_inside_block_then_clean_exit_raises_and_delivers_nothing(
+    bus: EventBus,
+) -> None:
+    sub = bus.subscribe()
+    with pytest.raises(AgentOSError, match="ended"):
+        async with bus.transaction() as tx:
+            await tx.record(_event())
+            await tx.session.rollback()
+    assert await bus.replay() == []
+    await _assert_nothing_delivered_or_stored(bus, sub)
+
+
+async def test_commit_inside_block_then_record_raises(bus: EventBus) -> None:
+    sub = bus.subscribe()
+    with pytest.raises(AgentOSError, match="ended"):
+        async with bus.transaction() as tx:
+            await tx.record(_event("task.a"))
+            await tx.session.commit()
+            await tx.record(_event("task.b"))
+    await _assert_nothing_delivered_or_stored(bus, sub)
+
+
+async def test_commit_inside_block_then_clean_exit_raises_and_delivers_nothing(
+    bus: EventBus,
+) -> None:
+    sub = bus.subscribe()
+    with pytest.raises(AgentOSError, match="ended"):
+        async with bus.transaction() as tx:
+            await tx.record(_event())
+            await tx.session.commit()
+    await _assert_nothing_delivered_or_stored(bus, sub)
+
+
+async def test_failing_rollback_does_not_mask_the_original_exception(
+    bus: EventBus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _broken_rollback(self: AsyncSession) -> None:
+        raise RuntimeError("rollback failed")
+
+    with pytest.raises(_Boom):
+        async with bus.transaction() as tx:
+            await tx.record(_event())
+            monkeypatch.setattr(AsyncSession, "rollback", _broken_rollback)
+            raise _Boom

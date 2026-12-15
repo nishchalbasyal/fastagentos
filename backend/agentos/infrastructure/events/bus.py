@@ -3,12 +3,12 @@
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Collection
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from typing import Final, Self
 from uuid import UUID
 
 from sqlalchemy import insert, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction, async_sessionmaker
 
 from agentos.core.errors import AgentOSError
 from agentos.infrastructure.events.model import Event, StoredEvent
@@ -88,12 +88,25 @@ class Subscription:
 
 
 class EventTransaction:
-    """Handle for recording events inside the bus-owned transaction."""
+    """Handle for recording events inside the bus-owned transaction.
 
-    def __init__(self, session: AsyncSession) -> None:
+    The bus owns the transaction. Do not commit or roll back ``session`` yourself
+    and never record inside ``begin_nested()``: ending the transaction releases
+    the lock that orders event ids, so the bus raises AgentOSError and delivers
+    nothing.
+    """
+
+    def __init__(self, session: AsyncSession, transaction: AsyncSessionTransaction) -> None:
         self.session = session
+        self._transaction = transaction
         self._recorded: list[StoredEvent] = []
-        self._locked = False
+
+    def _ensure_active(self) -> None:
+        if not self._transaction.is_active:
+            raise AgentOSError(
+                "The event transaction was ended by the caller (commit or rollback on "
+                "tx.session); let the bus commit and roll back."
+            )
 
     async def record(self, event: Event) -> StoredEvent:
         """Persist an event in this transaction and return it as stored.
@@ -101,11 +114,11 @@ class EventTransaction:
         Record events as the last step before commit; the lock serialises
         event-writing transactions so ids are assigned in commit order.
         """
-        if not self._locked:
-            await self.session.execute(
-                text("SELECT pg_advisory_xact_lock(:key)"), {"key": EVENTS_APPEND_LOCK_KEY}
-            )
-            self._locked = True
+        self._ensure_active()
+        # Idempotent within one transaction; the lock lasts until the transaction ends.
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"), {"key": EVENTS_APPEND_LOCK_KEY}
+        )
         payload = redact(event.payload)
         result = await self.session.execute(
             insert(EventRow)
@@ -139,19 +152,25 @@ class EventBus:
         self._subscriptions: set[Subscription] = set()
 
     def transaction(self) -> AbstractAsyncContextManager[EventTransaction]:
-        """Open a transaction; commit then deliver on clean exit, roll back on error."""
+        """Open a transaction; commit then deliver on clean exit, roll back on error.
+
+        Do not commit or roll back ``tx.session`` inside the block, and never record
+        inside ``begin_nested()``; either raises AgentOSError and delivers nothing.
+        """
         return self._transaction()
 
     @asynccontextmanager
     async def _transaction(self) -> AsyncIterator[EventTransaction]:
         async with self._session_factory() as session:
-            await session.begin()
-            tx = EventTransaction(session)
+            transaction = await session.begin()
+            tx = EventTransaction(session, transaction)
             try:
                 yield tx
+                tx._ensure_active()
                 await session.commit()
             except BaseException:
-                await session.rollback()
+                with suppress(Exception):  # never mask the exception already propagating
+                    await session.rollback()
                 raise
         for event in tx._recorded:
             for subscription in tuple(self._subscriptions):
@@ -165,6 +184,8 @@ class EventBus:
         max_pending: int = 1000,
     ) -> Subscription:
         """Subscribe to events committed from now on."""
+        if isinstance(types, str):
+            raise ValueError("types must be a collection of strings, not a single str")
         if max_pending < 1:
             raise ValueError("max_pending must be at least 1")
         subscription = Subscription(

@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Never let a check silently re-resolve or rewrite uv.lock.
+export UV_LOCKED=1
+
 uv run ruff check backend tests database
 uv run ruff format --check backend tests database
 uv run mypy

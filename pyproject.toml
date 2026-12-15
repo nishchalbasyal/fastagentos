@@ -69,6 +69,7 @@ layers = [
     "agentos.api",
     "(agentos.pillars)",
     "(agentos.services) : agentos.infrastructure",
+    "(agentos.runner)",
     "agentos.core",
 ]
 

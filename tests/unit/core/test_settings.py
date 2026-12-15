@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 import sqlalchemy.engine
@@ -381,7 +382,7 @@ def test_query_keys_must_be_plain_libpq_keywords(
 @pytest.mark.parametrize("key", ["service", "servicefile"])
 @pytest.mark.parametrize(
     "authority",
-    ["u:p?w@/db", "u?x:p@localhost/db", "u:p?w@/db"],
+    ["u:p?w@/db", "u?x:p@localhost/db", "u:p?w@127.0.0.1/d"],
 )
 def test_service_is_found_after_a_raw_question_mark_in_the_credentials(
     clean_env: None, monkeypatch: pytest.MonkeyPatch, key: str, authority: str
@@ -446,3 +447,305 @@ def test_env_var_refusal_says_unset_them_for_several(
     monkeypatch.setenv("PGSERVICE", "x")
     with pytest.raises(ConfigurationError, match="unset them"):
         Settings(_env_file=None).database_url()
+
+
+ASCII_ERROR = (
+    "AGENTOS_DATABASE_URL may contain only printable ASCII characters "
+    "(U+0020\u2013U+007E), raw or percent-encoded."
+)
+_SOCKET = "postgresql://u:p@/db?host=/var/run/postgresql"
+_LEAK_FRAGMENTS = ("SECRETq7", "203.0.113.7", "SVCq7", "hostaddr", "sslmode=disable", "\u00e0")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # V1: a value that libpq would split into a new keyword (hostaddr).
+        f"{_SOCKET}&application_name=x%C3%A0hostaddr%3D203.0.113.7",
+        f"{_SOCKET}&application_name=x%C4%A0hostaddr%3D203.0.113.7",
+        # V2: sslmode downgrade on a remote host, percent-encoded and raw.
+        "postgresql://u:p@203.0.113.7/db?sslmode=require&application_name=x%C3%A0sslmode%3Ddisable",
+        "postgresql://u:p@203.0.113.7/db?sslmode=require&application_name=x\u00e0sslmode%3Ddisable",
+        # V3: service smuggled through options.
+        f"{_SOCKET}&options=x%E2%80%A0service%3DSVCq7",
+        # V4: the same split in the database name, user and password.
+        "postgresql://u:p@/d%C3%A0hostaddr%3D203.0.113.7?host=/var/run/postgresql",
+        "postgresql://u%C3%A0hostaddr%3D203.0.113.7:p@/db?host=/var/run/postgresql",
+        "postgresql://u:SECRETq7%C3%A0hostaddr%3D203.0.113.7@/db?host=/var/run/postgresql",
+        # Raw non-ASCII in the host, the user and the password.
+        "postgresql://u:p@db\u00e0.example.com/db?sslmode=require",
+        "postgresql://u\u00e0:p@127.0.0.1/db",
+        "postgresql://u:SECRETq7\u00e0tailq7@127.0.0.1/db",
+    ],
+)
+def test_non_ascii_values_are_rejected_without_a_fragment(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    message = _database_url_error(monkeypatch, url)
+    assert message == ASCII_ERROR
+    for fragment in _LEAK_FRAGMENTS:
+        assert fragment not in message
+
+
+@pytest.mark.parametrize("code", ["%00", "%09", "%0A", "%0D", "%1F", "%7F"])
+@pytest.mark.parametrize(
+    "template",
+    [
+        "postgresql://u:p@127.0.0.1/db?application_name=x{c}y",
+        "postgresql://u:SECRETq7{c}tailq7@127.0.0.1/db",
+        "postgresql://u:p@127.0.0.1/d{c}b",
+        "postgresql://u{c}x:p@127.0.0.1/db",
+    ],
+)
+def test_control_characters_are_rejected_percent_encoded(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, template: str, code: str
+) -> None:
+    message = _database_url_error(monkeypatch, template.format(c=code))
+    assert message == ASCII_ERROR
+    assert "SECRETq7" not in message
+    assert "tailq7" not in message
+
+
+@pytest.mark.parametrize("raw", ["\t", "\n", "\r", "\x1f", "\x7f"])
+def test_raw_control_characters_are_rejected(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    for url in (
+        f"postgresql://u:p@127.0.0.1/db?application_name=x{raw}y",
+        f"postgresql://u:SECRETq7{raw}tailq7@127.0.0.1/db",
+        f"postgresql://u:p@127.0.0.1/d{raw}b",
+    ):
+        message = _database_url_error(monkeypatch, url)
+        assert message == ASCII_ERROR
+        assert "SECRETq7" not in message
+
+
+def test_ascii_space_in_a_value_stays_allowed(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "postgresql+psycopg://u:p@127.0.0.1/db?options=-c%20search_path%3Dx"
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", url)
+    assert Settings(_env_file=None).database_url() == url
+
+
+def test_ascii_check_comes_before_the_tls_and_key_checks(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for url in (
+        "postgresql://u:p@203.0.113.7/db?sslmode=disable&application_name=\u00e0",
+        "postgresql://u:p@127.0.0.1/db?+service=SVCq7&application_name=\u00e0",
+    ):
+        assert _database_url_error(monkeypatch, url) == ASCII_ERROR
+
+
+@pytest.mark.parametrize(
+    "name", ["POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB", "AGENTOS_DB_HOST"]
+)
+@pytest.mark.parametrize(
+    "value", ["SECRETq7\u00e0tailq7", "SECRETq7\x1ftailq7", "SECRETq7\x7ftailq7"]
+)
+def test_composed_variables_reject_non_ascii_and_control_characters(
+    clean_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ConfigurationError) as info:
+        load_settings()
+    message = str(info.value)
+    assert message == f"Invalid configuration: {name}"
+    assert "SECRETq7" not in message
+    assert "tailq7" not in message
+    assert info.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"postgres_password": "SECRETq7\u00e0tailq7"},
+        {"postgres_user": "SECRETq7\u00e0tailq7"},
+        {"postgres_db": "SECRETq7\u00e0tailq7"},
+        {"db_host": "SECRETq7\u00e0tailq7"},
+    ],
+)
+def test_direct_settings_construction_rejects_non_ascii(
+    clean_env: None, kwargs: dict[str, Any]
+) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError) as info:
+        Settings(_env_file=None, **kwargs)
+    assert "SECRETq7" not in str(info.value.errors()[0]["msg"])
+
+
+def test_composed_url_still_passes_through_the_url_guard(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw")
+    # model_construct skips the validators, so only the URL guard can catch this.
+    settings = Settings.model_construct(
+        postgres_user="agentos",
+        postgres_db="agentos",
+        postgres_password=Settings(_env_file=None).postgres_password,
+        db_host="127.0.0.1",
+        db_port=55432,
+        database_url_override=None,
+    )
+    object.__setattr__(settings, "postgres_user", "u\u00e0")
+    with pytest.raises(ConfigurationError) as info:
+        settings.database_url()
+    assert str(info.value) == ASCII_ERROR
+
+
+@pytest.mark.parametrize(
+    ("url", "database"),
+    [
+        ("postgresql://u:p@db.example.com/my%40db?sslmode=require", "my@db"),
+        ("postgresql://u:p@db.example.com/my%3Adb?sslmode=require", "my:db"),
+        ("postgresql://u:p@127.0.0.1/my%40db", "my@db"),
+    ],
+)
+def test_percent_encoded_at_and_colon_in_the_database_name_are_accepted(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, url: str, database: str
+) -> None:
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", url)
+    out = Settings(_env_file=None).database_url()
+    assert sqlalchemy.engine.make_url(out).database == database
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://us/er:SECRETq7?sslmode=require",
+        "postgresql://u:p@db.example.com/er:SECRETq7?sslmode=require",
+        "postgresql://u:p@db.example.com/my@db?sslmode=require",
+    ],
+)
+def test_raw_at_or_colon_in_the_database_path_is_rejected(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    message = _database_url_error(monkeypatch, url)
+    assert URL_ERROR in message
+    assert "SECRETq7" not in message
+    assert "er:" not in message
+
+
+_DB_USER = {"user": "u", "password": "p"}
+_LEGITIMATE = [
+    (
+        "postgresql://u:p@/db?host=/var/run/postgresql",
+        {**_DB_USER, "dbname": "db", "host": "/var/run/postgresql"},
+    ),
+    (
+        "postgresql://u:p@db.example.com/db?sslmode=require",
+        {**_DB_USER, "dbname": "db", "host": "db.example.com", "sslmode": "require"},
+    ),
+    (
+        "postgresql://u:p@db.example.com/db?sslmode=verify-full&application_name=my_app"
+        "&connect_timeout=10",
+        {
+            **_DB_USER,
+            "dbname": "db",
+            "host": "db.example.com",
+            "sslmode": "verify-full",
+            "application_name": "my_app",
+            "connect_timeout": "10",
+        },
+    ),
+    (
+        "postgresql://u:p%2Fw%3Ax%3Fy@db.example.com/db?sslmode=require",
+        {
+            "user": "u",
+            "password": "p/w:x?y",
+            "dbname": "db",
+            "host": "db.example.com",
+            "sslmode": "require",
+        },
+    ),
+    (
+        "postgresql://u:p%40w@db.example.com/db?sslmode=require",
+        {
+            "user": "u",
+            "password": "p@w",
+            "dbname": "db",
+            "host": "db.example.com",
+            "sslmode": "require",
+        },
+    ),
+    (
+        "postgresql://u:p@localhost:55432/db",
+        {**_DB_USER, "dbname": "db", "host": "localhost", "port": "55432"},
+    ),
+    (
+        "postgresql://u:p@[::1]:55432/db",
+        {**_DB_USER, "dbname": "db", "host": "::1", "port": "55432"},
+    ),
+    (
+        "postgresql://u:p@/db?host=db.example.com&sslmode=require",
+        {**_DB_USER, "dbname": "db", "host": "db.example.com", "sslmode": "require"},
+    ),
+    (
+        "postgresql://u:p@db.example.com/db?sslmode=require&target_session_attrs=read-write",
+        {
+            **_DB_USER,
+            "dbname": "db",
+            "host": "db.example.com",
+            "sslmode": "require",
+            "target_session_attrs": "read-write",
+        },
+    ),
+    (
+        "postgresql://u:p@/db?host=/var/run/postgresql&options=-c%20search_path%3Dx",
+        {
+            **_DB_USER,
+            "dbname": "db",
+            "host": "/var/run/postgresql",
+            "options": "-c search_path=x",
+        },
+    ),
+    (
+        "postgresql://u:p@db.example.com/my%40db?sslmode=require",
+        {**_DB_USER, "dbname": "my@db", "host": "db.example.com", "sslmode": "require"},
+    ),
+    (
+        "postgresql://u:p@db.example.com/my%3Adb?sslmode=require",
+        {**_DB_USER, "dbname": "my:db", "host": "db.example.com", "sslmode": "require"},
+    ),
+]
+
+
+def _libpq_final(url: str) -> list[dict[str, str]]:
+    """What libpq itself would parse, via psycopg's own conninfo path (no network, no DB)."""
+    from psycopg import _conninfo_attempts, pq
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+    from sqlalchemy import create_engine
+
+    parsed = sqlalchemy.engine.make_url(url)
+    _, kwargs = create_engine(url).dialect.create_connect_args(parsed)
+    kwargs = {key: value for key, value in kwargs.items() if key != "context"}
+    results = []
+    for attempt in _conninfo_attempts.split_attempts(  # type: ignore[attr-defined]
+        conninfo_to_dict("", **kwargs)
+    ):
+        conninfo = make_conninfo("", **attempt)
+        results.append(
+            {
+                option.keyword.decode(): option.val.decode()
+                for option in pq.Conninfo.parse(conninfo.encode())
+                if option.val is not None
+            }
+        )
+    return results
+
+
+@pytest.mark.parametrize(("url", "expected"), _LEGITIMATE)
+def test_guard_and_libpq_agree_on_accepted_urls(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, url: str, expected: dict[str, str]
+) -> None:
+    pytest.importorskip("psycopg.pq")
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", url)
+    accepted = Settings(_env_file=None).database_url()
+    (final,) = _libpq_final(accepted)
+    assert final == expected
+    assert "hostaddr" not in final
+    assert "service" not in final

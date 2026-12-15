@@ -20,6 +20,10 @@ _PLAIN_KEY = re.compile(r"[a-z_]+")
 # SQLAlchemy's own userinfo pattern (engine/url.py `_parse_url`).
 _USERINFO = re.compile(r"[^:/]*(?::[^@]*)?@")
 _DB_HOST_FORBIDDEN = re.compile(r"[/?#@,\s]")
+# Printable ASCII only (U+0020-U+007E). psycopg quotes a conninfo value when Python's `\s`
+# matches, but libpq splits on libc isspace(), which on some locales also matches the 0xA0
+# byte inside characters such as U+00E0; such a value would become a new keyword.
+_NOT_PRINTABLE_ASCII = re.compile(r"[^\x20-\x7e]")
 _DRIVER_SCHEME = "postgresql+psycopg"
 _ACCEPTED_SCHEMES = ("postgresql", "postgres", _DRIVER_SCHEME)
 
@@ -50,8 +54,22 @@ class Settings(BaseSettings):
     @field_validator("db_host")
     @classmethod
     def _check_db_host(cls, value: str) -> str:
-        if _DB_HOST_FORBIDDEN.search(value):
+        if _DB_HOST_FORBIDDEN.search(value) or _NOT_PRINTABLE_ASCII.search(value):
             raise ValueError("invalid host")
+        return value
+
+    @field_validator("postgres_user", "postgres_db")
+    @classmethod
+    def _check_ascii_text(cls, value: str) -> str:
+        if _NOT_PRINTABLE_ASCII.search(value):
+            raise ValueError("must be printable ASCII")
+        return value
+
+    @field_validator("postgres_password")
+    @classmethod
+    def _check_ascii_password(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and _NOT_PRINTABLE_ASCII.search(value.get_secret_value()):
+            raise ValueError("must be printable ASCII")
         return value
 
     @field_validator("home")
@@ -99,9 +117,12 @@ class Settings(BaseSettings):
         return f"{_DRIVER_SCHEME}://{rest}"
 
     @staticmethod
+    def _as_list(value: str | tuple[str, ...]) -> list[str]:
+        return [value] if isinstance(value, str) else list(value)
+
+    @staticmethod
     def _query_values(parsed: URL, key: str) -> list[str]:
-        value = parsed.query.get(key, ())
-        return list((value,) if isinstance(value, str) else value)
+        return Settings._as_list(parsed.query.get(key, ()))
 
     @staticmethod
     def _parse(url: str) -> URL:
@@ -113,6 +134,13 @@ class Settings(BaseSettings):
             "AGENTOS_DATABASE_URL is not a valid URL; percent-encode special "
             "characters in the user name and password."
         )
+        # Checked first, so a non-ASCII value never produces a different, partial error.
+        ascii_only = ConfigurationError(
+            "AGENTOS_DATABASE_URL may contain only printable ASCII characters "
+            "(U+0020\u2013U+007E), raw or percent-encoded."
+        )
+        if _NOT_PRINTABLE_ASCII.search(url):
+            raise ascii_only
         # SQLAlchemy ends the password at the first raw "@"; a second one leaves password
         # text in the host, path or query, which the driver would then print.
         if url.partition("://")[2].count("@") > 1:
@@ -124,19 +152,28 @@ class Settings(BaseSettings):
                 raise ValueError
         except Exception:
             raise invalid from None
-        if "@" in (parsed.host or "") or "@" in (parsed.database or ""):
+        # Locate the raw query the way SQLAlchemy does: skip the userinfo, then the first "?".
+        rest = url.partition("://")[2]
+        userinfo = _USERINFO.match(rest)
+        after_userinfo = rest[userinfo.end() if userinfo else 0 :]
+        raw_query = after_userinfo.partition("?")[2]
+        # SQLAlchemy drops blank values, so read the raw query to see every parameter name.
+        raw_pairs = parse_qsl(raw_query, keep_blank_values=True)
+        decoded = [parsed.username, parsed.password, parsed.host, parsed.database]
+        decoded += [item for value in parsed.query.values() for item in Settings._as_list(value)]
+        decoded += [value for _, value in raw_pairs]
+        if any(_NOT_PRINTABLE_ASCII.search(item) for item in decoded if item):
+            raise ascii_only
+        # Check the raw database segment: a percent-encoded "@" or ":" is a legitimate name.
+        raw_db = after_userinfo.partition("?")[0].partition("/")[2]
+        if "@" in (parsed.host or "") or "@" in raw_db or ":" in raw_db:
             raise invalid
-        if "@" in url.partition("://")[2] and parsed.username is None:
+        if "@" in rest and parsed.username is None:
             raise invalid
         for key in ("host", "hostaddr"):
             if any("@" in item for item in Settings._query_values(parsed, key)):
                 raise invalid
-        # Locate the raw query the way SQLAlchemy does: skip the userinfo, then the first "?".
-        rest = url.partition("://")[2]
-        userinfo = _USERINFO.match(rest)
-        raw_query = rest[userinfo.end() if userinfo else 0 :].partition("?")[2]
-        # SQLAlchemy drops blank values, so read the raw query to see every parameter name.
-        raw_keys = {key for key, _ in parse_qsl(raw_query, keep_blank_values=True)}
+        raw_keys = {key for key, _ in raw_pairs}
         keys = raw_keys | set(parsed.query)
         # libpq ignores whitespace around a keyword and a later duplicate wins, so a key
         # like "+sslmode" would override a checked value; accept plain keywords only.

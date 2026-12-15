@@ -2,10 +2,11 @@
 
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import quote
 
 from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
 
 from agentos.core.errors import ConfigurationError
 
@@ -58,7 +59,7 @@ class Settings(BaseSettings):
             host = f"[{self.db_host}]" if ":" in self.db_host else self.db_host
             db = quote(self.postgres_db, safe="")
             url = f"{_DRIVER_SCHEME}://{user}:{password}@{host}:{self.db_port}/{db}"
-        self._check_tls(url)
+        self._check_tls(self._parse(url))
         return url
 
     @staticmethod
@@ -72,20 +73,41 @@ class Settings(BaseSettings):
         return f"{_DRIVER_SCHEME}://{rest}"
 
     @staticmethod
-    def _check_tls(url: str) -> None:
+    def _parse(url: str) -> URL:
+        """Parse with the parser the driver uses, so the guard and the driver agree."""
         try:
-            parts = urlsplit(url)
-            host = (parts.hostname or "").lower()
-        except ValueError:
-            raise ConfigurationError("The database URL is not valid.") from None
-        if host in _LOOPBACK_HOSTS:
-            return
-        modes = parse_qs(parts.query).get("sslmode", [])
-        if not any(mode in _STRICT_SSLMODES for mode in modes):
+            parsed = make_url(url)
+            port = parsed.port  # a bad port fails here, not later inside the driver
+            if port is not None and not 1 <= port <= 65535:
+                raise ValueError
+        except Exception:
             raise ConfigurationError(
-                "A database on a remote host requires TLS: put sslmode=require, "
-                "verify-ca or verify-full in AGENTOS_DATABASE_URL."
-            )
+                "AGENTOS_DATABASE_URL is not a valid URL; percent-encode special "
+                "characters in the user name and password."
+            ) from None
+        return parsed
+
+    @staticmethod
+    def _check_tls(parsed: URL) -> None:
+        hosts: list[str] = [parsed.host or ""]
+        for key in ("host", "hostaddr"):
+            value = parsed.query.get(key, ())
+            for item in (value,) if isinstance(value, str) else value:
+                hosts.extend(item.split(","))
+        # A leading "/" is a Unix socket directory, which is local.
+        remote = any(
+            host.lower() not in _LOOPBACK_HOSTS and not host.startswith("/") for host in hosts
+        )
+        if not remote:
+            return
+        modes = parsed.query.get("sslmode", ())
+        for mode in (modes,) if isinstance(modes, str) else modes:
+            if mode in _STRICT_SSLMODES:
+                return
+        raise ConfigurationError(
+            "A database on a remote host requires TLS: put sslmode=require, "
+            "verify-ca or verify-full in AGENTOS_DATABASE_URL."
+        )
 
 
 def _variable_name(loc: tuple[Any, ...]) -> str:

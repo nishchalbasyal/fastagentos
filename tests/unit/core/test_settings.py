@@ -156,3 +156,61 @@ def test_unrelated_home_variable_is_not_read(
     monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
     s = Settings(_env_file=None)
     assert s.home == (tmp_path / "elsewhere" / ".agentos").absolute()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql://u:p@ss:SECRETFRAG@localhost/db",  # raw @ then ':' -> bad port
+        "postgresql://u:SECRETFRAG@ss@localhost/db",  # raw @ -> host "ss@localhost"
+        "postgresql://u:SECRETFRAG@localhost:notaport/db",
+        "postgresql://u:SECRETFRAG@localhost:99999/db",
+    ],
+)
+def test_malformed_override_is_a_configuration_error_without_leaking(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", url)
+    with pytest.raises(ConfigurationError) as info:
+        Settings(_env_file=None).database_url()
+    message = str(info.value)
+    assert "SECRETFRAG" not in message
+    assert "localhost" not in message
+    assert info.value.__cause__ is None
+
+
+@pytest.mark.parametrize("password", ["p:w", "p/w"])
+def test_colon_and_slash_in_override_password_round_trip(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, password: str
+) -> None:
+    # SQLAlchemy (and so the driver) accepts these raw; the guard must agree with it.
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", f"postgresql://u:{password}@localhost/db")
+    url = Settings(_env_file=None).database_url()
+    assert sqlalchemy.engine.make_url(url).password == password
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "host=db.example.com",
+        "hostaddr=203.0.113.7",
+        "host=/var/run/postgresql&hostaddr=203.0.113.7",
+    ],
+)
+def test_host_query_parameter_requires_tls(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", f"postgresql://u:p@/db?{query}")
+    with pytest.raises(ConfigurationError, match="sslmode"):
+        Settings(_env_file=None).database_url()
+
+
+def test_host_query_parameter_with_tls_or_socket_directory_is_accepted(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secure = "postgresql+psycopg://u:p@/db?host=db.example.com&sslmode=require"
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", secure)
+    assert Settings(_env_file=None).database_url() == secure
+    socket_dir = "postgresql+psycopg://u:p@/db?host=/var/run/postgresql"
+    monkeypatch.setenv("AGENTOS_DATABASE_URL", socket_dir)
+    assert Settings(_env_file=None).database_url() == socket_dir

@@ -15,6 +15,7 @@ Each ADR records one decision: its context, the decision itself, its consequence
 | [0009](0009-five-core-pillars.md) | Five core pillars; specialists are data-defined workers | Accepted |
 | [0010](0010-container-isolated-execution-plane.md) | Container-isolated execution plane with a credential-injecting Agent Gateway | Accepted |
 | [0011](0011-resource-and-device-manager.md) | Resource & Device Manager as shared infrastructure with admission control | Accepted |
+| [0012](0012-python-tooling-and-ids.md) | Python tooling, UUIDv7 identifiers and the append-only event log | Accepted |
 
 ## Template
 

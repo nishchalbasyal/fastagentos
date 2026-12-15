@@ -87,7 +87,7 @@ Then put the same value in `.env` as `POSTGRES_PASSWORD`. The `\password` prompt
 
 ## Using a remote PostgreSQL instead
 
-The backend reads `AGENTOS_DATABASE_URL`. When it is set, the local Docker database is not needed, and the schema and migrations are the same. A non-local host without `sslmode=require` (or stricter) is rejected as a configuration error.
+The backend reads `AGENTOS_DATABASE_URL`. When it is set, the local Docker database is not needed, and the schema and migrations are the same. A non-local host without `sslmode=require` (or stricter) is rejected as a configuration error (this includes a `host=` or `hostaddr=` query parameter). The URL is checked with SQLAlchemy's parser, and a malformed one is a configuration error that never shows the URL: percent-encode special characters, especially `@`, in the password.
 
 ## Verifying the foundation
 

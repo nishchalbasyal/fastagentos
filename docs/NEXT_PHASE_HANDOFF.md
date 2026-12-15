@@ -1,7 +1,7 @@
 # Next Phase Handoff: Phase 2, Milestone M2.2
 
 - **Written:** 2026-12-15, at the end of M2.1 (Foundation).
-- **State:** M2.1 is complete and verified on branch `m2.1-foundation` (8 commits after Phase 1, not merged to `main`). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §10.4 to §10.6 for the acceptance results.
+- **State:** M2.1 is complete and verified on branch `m2.1-foundation` (not merged to `main`). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §10.4 to §10.6 for the acceptance results.
 - **Next action:** write the **M2.2 Session Manager** implementation plan (`docs/superpowers/plans/`, in the same test-first task format as [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md)), then execute it. The owner chose subagent-driven execution for M2.1 (`superpowers:subagent-driven-development`: a fresh implementer and a fresh reviewer per task); confirm the choice for M2.2.
 
 ## 1. Before changing anything
@@ -51,7 +51,7 @@ The roadmap row is [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) (M2.2). The 
 **What M2.1 left for you to use:**
 - `agentos.core`: `Settings` (`load_settings()`), UUIDv7 `new_id()`, errors, clock. `.env` is read from the current directory, so run from the repository root.
 - `agentos.infrastructure.storage.postgres`: the async engine and the SQLAlchemy models for `projects`, `events`, `user_settings`.
-- `agentos.infrastructure.events`: `EventBus`. One transaction per state change: write the state and call `record` for its event in the same transaction, and record events as the **last** step (the append lock is held until commit).
+- `agentos.infrastructure.events`: `EventBus`. One transaction per state change: write the state and call `record` for its event in the same transaction, and record events as the **last** step (the append lock is held until commit). The bus owns the transaction: never commit or roll back `tx.session` yourself and never record inside `begin_nested()` (it raises `AgentOSError`).
 - Alembic: revision `0001`, `alembic.ini`, `database/migrations/`. Add `0002`; never edit `0001`. Tests check `compare_metadata == []`, so models and revision must agree.
 - Tests: `tests/integration/conftest.py` provides an isolated database (compose project `agentos-test`, port 55440). Integration tests are marked automatically. Test code is fully typed (mypy strict covers `tests/`).
 - Import rules ([ADR 0012](decisions/0012-python-tooling-and-ids.md)): `claude_agent_sdk` may be imported only in `agentos/infrastructure/runtime/claude/`; the layers contract already names `pillars`, `services` and `infrastructure.runtime`. Add the new modules inside those packages.
@@ -74,6 +74,8 @@ These are listed in [IMPLEMENTATION_STATUS.md §7](IMPLEMENTATION_STATUS.md#7-op
 2. ~~Commit Phase 1~~: done (one local commit). A git author identity is now configured (checked 2026-12-14).
 3. The final product name.
 4. The legal review of the SDK's terms before any distribution.
+
+Early M2.2 task: broaden the event redaction (known issue D1 in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §9: hyphenated and camelCase keys, `sk-ant-` mid-string, credentials in URLs). It must land before any API key is in the process, because `events` is append-only and a leaked secret would persist into backups.
 
 Nothing blocks M2.2 now, except that the first model call in the opt-in tests needs a Claude API key (or a provider credential) in the environment. Do not put it in `.env.example`.
 

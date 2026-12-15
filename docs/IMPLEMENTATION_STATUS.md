@@ -16,7 +16,7 @@ The repository holds:
 - one reference agent package with integrity checksums;
 - a verification script that tests all of the above.
 
-Since M2.1 (branch `m2.1-foundation`, 8 commits after Phase 1) it also holds the Python backend foundation:
+Since M2.1 (branch `m2.1-foundation`) it also holds the Python backend foundation:
 - the `agentos` package (`backend/agentos/`): settings, UUIDv7 ids, errors and a clock (`core`); an async PostgreSQL engine; the `EventBus` with transactional persistence; and `agentos serve` with `GET /api/health`;
 - the first Alembic migration (`projects`, `events`, `user_settings`), with an append-only `events` table;
 - 88 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
@@ -185,7 +185,7 @@ Implementation decisions made in M2.1 (details in [ADR 0012](decisions/0012-pyth
 - **hatchling 1.33.0** builds the package from `backend/`; **import-linter 2.17** enforces the module rules; both are now chosen (SYSTEM_ARCHITECTURE §12).
 - **UUIDv7 is generated in-house** (Python 3.13 has no `uuid.uuid7`), and replaced by the standard library on Python 3.14.
 - **`events` is append-only by trigger**: UPDATE and TRUNCATE are rejected, DELETE only as a cascade from `projects` or inside a retention transaction that sets `agentos.events_retention`.
-- **Event ids are assigned in commit order** by a transaction-scoped advisory lock taken on the first `record` call, so `replay(after_id=n)` never skips an event. Event-writing transactions are serialised.
+- **Event ids are assigned in commit order** by a transaction-scoped advisory lock taken by `record` (idempotent within a transaction), so `replay(after_id=n)` never skips an event. Event-writing transactions are serialised.
 - **An empty `AGENTOS_DATABASE_URL` or `AGENTOS_HOME` in `.env` means unset.** The URL is then assembled from `POSTGRES_*` with the password percent-encoded. A non-loopback host needs `sslmode=require` or stricter.
 - **`agentos serve` binds `127.0.0.1` only** (no host option) and rejects a foreign `Host` header with 400. The server starts even when the database is down, and `/api/health` then answers 503 without exception text.
 - **`.env` is read from the current directory**, so run the commands from the repository root.
@@ -195,9 +195,15 @@ Implementation decisions made in M2.1 (details in [ADR 0012](decisions/0012-pyth
 - **Python version.** The host default is 3.15.2, and the SDK declares support up to 3.13. Phase 2 runs under the uv-managed 3.13.18 (`requires-python = ">=3.13,<3.14"`, `.python-version` = `3.13`), never the host default.
 - **Three import rules are not yet enforced** (listed in [ADR 0012](decisions/0012-python-tooling-and-ids.md), from SYSTEM_ARCHITECTURE §4). They need modules that do not exist yet:
   - pillar-to-pillar imports only through `interface`: M2.3, when a second pillar exists;
-  - `runner` imports only `core` and the SDK: M2.7;
+  - `runner` imports only `core` and the SDK: M2.7 (partly enforced already: `runner` sits just above `core` in the layers contract, so it cannot import anything higher and `core` cannot import it);
   - `services.packages` never reads privacy class P tables: M2.3.
 - **Event appends are serialised** by one advisory lock, which is fine for a single-user local application. Record events as the last step of a transaction, and never hold the transaction across a model call.
+- **Deferred from the M2.1 final review** (none is blocking; each names the milestone that should take it):
+  - D1: redaction gaps (`redaction.py`): hyphenated keys (`x-api-key`, `set-cookie`), camelCase keys (`accessToken`, `clientSecret`), `sk-ant-` mid-string, and credentials in URLs (`://user:pass@`). Events are append-only, so a leaked secret persists into backups. M2.2, early (before any API key is in the process).
+  - D2: `replay()` re-validates stored rows with the write-time patterns (`bus.py`), so one non-matching row makes every replay that reaches it raise. Later (build the model without validation on read, or add a matching CHECK in a future revision).
+  - D3: health-check failures are not logged (`engine.py`). Log the exception class name at WARNING, never the message. M2.9 (API) or earlier.
+  - D4: the `alembic.ini` logging sections are dead (`env.py` never calls `fileConfig`), so `alembic upgrade` prints nothing. With migration 0002.
+  - D5: `agentos serve` run outside the repository root says "Run scripts/init-env.sh" even when `.env` exists at the root (`.env` is read from the current directory). A message improvement, later.
 - **`/api/health` has no authentication.** It is safe only because the server binds to `127.0.0.1` and checks the `Host` header. Authentication for the real API is M2.9.
 - **M2.1 is not merged.** It lives on branch `m2.1-foundation`; merging to `main` is the owner's decision.
 - **Unverified SDK behaviour, to check early (the SDK-in-container probe in M2.2, then M2.7):**
@@ -319,9 +325,9 @@ Run against the developer database (compose project `agentos`, container `agento
 | `docker compose up -d --wait` | container `Healthy` |
 | Row counts before the downgrade (`projects`, `events`, `user_settings`) | `0 0 0` |
 | `uv run alembic upgrade head` | exit 0 (already at head) |
-| `uv run agentos serve` (port 58780 was free; server PID 63308) | `Uvicorn running on http://127.0.0.1:58780` |
+| `uv run agentos serve` (server PIDs: uv 63306, python 63308) | `Uvicorn running on http://127.0.0.1:58780` |
 | `curl -s http://127.0.0.1:58780/api/health` | `{"status":"ok","database":"ok"}`, HTTP 200 |
-| Stop the server by PID | log ended with `Application shutdown complete.`; both PIDs gone, nothing listening on 58780 |
+| Stop the server (`kill` by PID) | `kill` reported `no such process` for both PIDs: the server had already shut down on its own, and its log ends with `Application shutdown complete.` (`serve.txt`); `listener check exit=1`: nothing listening on 58780 (`stop-downgrade-upgrade.txt`) |
 | `uv run alembic downgrade base` | exit 0 |
 | `uv run alembic upgrade head` | exit 0 |
 | `uv run alembic current` | `0001 (head)` |

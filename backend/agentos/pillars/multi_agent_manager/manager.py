@@ -115,11 +115,7 @@ class MultiAgentManager:
         return await self._repository.recruit(project_id, requests)
 
     async def assign(self, task_id: UUID) -> Assignment:
-        if self._task_context_provider is None:
-            raise RuntimeError("TaskContextProvider is required for assignment")
-        context = await self._task_context_provider.get_task_context(task_id)
-        if context.task_id != task_id:
-            raise ValueError("TaskContextProvider returned context for a different Task")
+        context = await self._get_task_context(task_id)
         version_resources = await self._repository.assignment_resources(context.role)
         if version_resources is None:
             return Assignment(
@@ -143,11 +139,7 @@ class MultiAgentManager:
         await self._repository.retire(instance_id)
 
     async def worker_spec(self, instance_id: UUID, task_id: UUID) -> WorkerSpec:
-        if self._task_context_provider is None:
-            raise RuntimeError("TaskContextProvider is required for WorkerSpec assembly")
-        context = await self._task_context_provider.get_task_context(task_id)
-        if context.task_id != task_id:
-            raise ValueError("TaskContextProvider returned context for a different Task")
+        context = await self._get_task_context(task_id)
 
         source = await self._repository.worker_spec_source(instance_id, context)
         package_installation_id = source.source.package_installation_id
@@ -238,6 +230,14 @@ class MultiAgentManager:
             permissions_declared=source.definition.permissions,
             default_resources=resources,
         )
+
+    async def _get_task_context(self, task_id: UUID) -> TaskAssignmentContext:
+        if self._task_context_provider is None:
+            raise RuntimeError("TaskContextProvider is required for Task operations")
+        context = await self._task_context_provider.get_task_context(task_id)
+        if context.task_id != task_id:
+            raise ValueError("TaskContextProvider returned context for a different Task")
+        return context
 
     async def handle_installation_completed(self, event: Event) -> UUID:
         if event.type != "packages.installation.completed":

@@ -132,6 +132,20 @@ class _Agent(_StrictModel):
     workflows: _AgentWorkflows = Field(default_factory=_AgentWorkflows)
 
 
+_TOOL_PERMISSION_SCOPES = {
+    "Read": "filesystem.read",
+    "Glob": "filesystem.read",
+    "Grep": "filesystem.read",
+    "Edit": "filesystem.write",
+    "Write": "filesystem.write",
+    "NotebookEdit": "filesystem.write",
+    "Delete": "filesystem.delete",
+    "Bash": "shell.exec",
+    "WebFetch": "network.egress",
+    "WebSearch": "network.egress",
+}
+
+
 class _SkillFrontMatter(_StrictModel):
     name: str = Field(min_length=1)
     description: str = Field(min_length=1)
@@ -528,6 +542,22 @@ def _validate_package_documents(
     )
     if agent.role != manifest.role:
         raise PackageValidationError(f"{agent_path}: role does not match manifest")
+    for tool in (*agent.tools.required, *agent.tools.optional):
+        permission_scope = _TOOL_PERMISSION_SCOPES.get(tool)
+        if permission_scope == "filesystem.read" and not permissions.filesystem.read:
+            raise PackageValidationError(f"{agent_path}: tool {tool} requires filesystem.read")
+        if permission_scope == "filesystem.write" and not permissions.filesystem.write:
+            raise PackageValidationError(f"{agent_path}: tool {tool} requires filesystem.write")
+        if permission_scope == "filesystem.delete" and not permissions.filesystem.delete:
+            raise PackageValidationError(f"{agent_path}: tool {tool} requires filesystem.delete")
+        if permission_scope == "shell.exec" and not permissions.shell.exec:
+            raise PackageValidationError(f"{agent_path}: tool {tool} requires shell.exec")
+        if permission_scope == "network.egress" and not (
+            permissions.network.egress or permissions.network.optional_egress
+        ):
+            raise PackageValidationError(f"{agent_path}: tool {tool} requires network egress")
+        if permission_scope is None:
+            raise PackageValidationError(f"{agent_path}: tool {tool} has no permission mapping")
     if agent.instructions not in manifest.contents.instructions:
         raise PackageValidationError(f"{agent_path}: instructions are not declared in manifest")
     _get_package_file(inventory, agent.instructions)
@@ -629,6 +659,42 @@ def _extract_agent_content(
     return instructions, tuple(skills)
 
 
+def _validate_declared_inventory(inventory: dict[str, bytes], manifest: _Manifest) -> None:
+    contents = manifest.contents
+    declared_files = {
+        "manifest.yaml",
+        contents.agent,
+        contents.permissions,
+        *contents.instructions,
+        *(f"skills/{name}/SKILL.md" for name in contents.skills),
+        *(f"workflows/{name}.yaml" for name in contents.workflows),
+        *(f"evaluations/{name}/benchmark.yaml" for name in contents.evaluations),
+    }
+    if contents.changelog is not None:
+        declared_files.add(contents.changelog)
+    if contents.license_file is not None:
+        declared_files.add(contents.license_file)
+
+    for relative_path in inventory:
+        if relative_path in declared_files:
+            continue
+        pure_path = PurePosixPath(relative_path)
+        if any(
+            pure_path.is_relative_to(f"skills/{name}")
+            and len(pure_path.parts) > len(PurePosixPath("skills", name).parts)
+            and pure_path.suffix.lower() in {".md", ".txt"}
+            for name in contents.skills
+        ):
+            continue
+        if any(
+            pure_path.is_relative_to(f"evaluations/{name}/fixture")
+            and len(pure_path.parts) > len(PurePosixPath("evaluations", name, "fixture").parts)
+            for name in contents.evaluations
+        ):
+            continue
+        raise PackageValidationError(f"{relative_path}: file is not declared in manifest contents")
+
+
 def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
     """Validate package safety, schemas, compatibility, content, and checksums."""
     try:
@@ -678,6 +744,7 @@ def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
     manifest, agent, permissions, workflows, benchmarks = _validate_package_documents(
         inventory, agentos_version
     )
+    _validate_declared_inventory(inventory, manifest)
     instructions_body, skills = _extract_agent_content(inventory, manifest, agent)
     return ValidatedPackage(
         path=path,

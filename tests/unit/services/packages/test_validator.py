@@ -90,6 +90,12 @@ def test_missing_and_unlisted_files_are_rejected(tmp_path: Path) -> None:
     with pytest.raises(package_api.PackageValidationError, match=re.escape("extra.txt")):
         package_api.validate_package(unlisted_package, agentos_version="0.1.0")
 
+    undeclared_package = _copy_reference_package(tmp_path / "undeclared")
+    (undeclared_package / "extra.txt").write_text("extra package content\n", encoding="utf-8")
+    _refresh_checksums(undeclared_package)
+    with pytest.raises(package_api.PackageValidationError, match=re.escape("extra.txt")):
+        package_api.validate_package(undeclared_package, agentos_version="0.1.0")
+
 
 def test_untrusted_paths_links_types_and_formats_are_rejected(tmp_path: Path) -> None:
     package_api = _package_api()
@@ -237,6 +243,32 @@ def test_forbidden_permissions_are_rejected(tmp_path: Path) -> None:
             package_api.validate_package(package, agentos_version="0.1.0")
         assert "permissions.yaml" in str(error.value)
         assert rule in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "tool"),
+    [
+        ("exec: true", "exec: false", "Bash"),
+        ("read: [workspace]", "read: []", "Read"),
+        ("write: [task_write_paths]", "write: []", "Edit"),
+    ],
+)
+def test_requested_tools_require_matching_permissions(
+    tmp_path: Path, old: str, new: str, tool: str
+) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    permissions_path = package / "permissions.yaml"
+    permissions_path.write_text(
+        permissions_path.read_text(encoding="utf-8").replace(old, new),
+        encoding="utf-8",
+    )
+    _refresh_checksums(package)
+
+    with pytest.raises(package_api.PackageValidationError) as error:
+        package_api.validate_package(package, agentos_version="0.1.0")
+
+    assert tool in str(error.value)
 
 
 @pytest.mark.parametrize(

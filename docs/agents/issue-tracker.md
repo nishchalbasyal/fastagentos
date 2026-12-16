@@ -20,6 +20,13 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Who closes issues (this repository)
+
+- Builders (Codex, Copilot and Claude subagents) never create, edit, comment on or close GitHub issues. They report in their task report.
+- Claude, acting as controller, closes an issue only after verifying the implementation, the tests and a review, and closes it with a comment saying what was verified.
+- Issues #30–#32 (merging each Pillar into `main`) close only after the owner approves.
+- Closing an issue unblocks the issues it blocks.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

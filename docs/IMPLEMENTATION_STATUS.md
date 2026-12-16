@@ -491,3 +491,31 @@ Migration `0003` upgrades and downgrades successfully on a fresh test database; 
 **Controller review (2026-12-16):** `scripts/check.sh` 406 passed (3 import contracts kept) and `verify-foundation.sh` passed, re-run on review ports. 58 of the plan's 60 test names exist; the other two are covered as described above and in Task 4b. Four protections were broken on purpose and each failed its tests: no advisory lock (2 failed), a trigger that allows content edits (1 failed), installing without validating the staged copy (1 failed), and the packages service importing a class-P model (1 failed).
 
 **Open decisions and deferrals:** the per-role concrete model mapping/host-mode decision remains open (see §7, decision 7); M2.6 owns tier-to-model mapping. Availability tracking (failure counts, budget exhaustion, disabled-version suspension, and replay deduplication) is deferred. The schema's `provisioning` default is retained as specified in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md); M2.3 recruitment explicitly creates `idle` instances, and provisioning lifecycle belongs to M2.7.
+
+## M2.4 Repo Manager
+
+### Scope and completed work
+
+This branch implements the Repo Manager Pillar: a hardened host Git boundary; repository and workspace schema; inspection and project preparation; isolated per-Task Worktrees; snapshots, scope reports, diffs, and overlap queries; Integration; approval-gated Delivery; Worktree removal; and startup reconciliation. Inspection reports dirty-file facts, while preparation refuses a dirty repository. The Repo Manager does not run project code, tests, builds, or detected commands.
+
+### Schema and cross-Pillar integration
+
+- Migration `0004` adds `repositories` and `workspaces` on this branch, with `down_revision = "0001"`. `workspaces.task_id` remains nullable and has no foreign key here because the Task table is owned by M2.2. As specified by ADR 0013 and the shared contract, the controller adds the `0005` link migration after M2.2–M2.4 merge; M2.6 restores the `workspaces.task_id` foreign key and `NOT NULL` constraint.
+- `prepare(project_id, repo_path, base_branch, slug)` and `create_workspace(project_id, task_id, write_paths)` include the approved interface additions needed to avoid reading Master Agent tables. The controller should update the corresponding signatures in CORE_PILLARS §9 during integration.
+- Delivery emits `repo.repository.delivered` with actor `repo_manager`; the controller should add the event to CORE_PILLARS §10 during integration.
+- **Delivery requires the recorded checkout to be on the base branch; updating a base branch that is not checked out is not supported (controller ruling 2026-12-16).**
+
+### Safety, limitations, and deferred work
+
+- The Git runner ignores system Git configuration and disables hooks, fsmonitor, pagers, prompts, signing, external diff, and textconv. The user's global Git configuration remains enabled. Global-config filters and merge drivers, including Git LFS filters, may run during checkout and `git add`; this is an accepted risk.
+- Inspection does not yet detect languages, package managers, or test/lint/build commands. Detection is deferred; the Repo Manager never executes those commands.
+- Removing a Worktree retains its task branch. Reconciliation deletes only orphan task branches already merged into Integration; unmerged or checked-out orphan branches are retained and reported. Deleting retained task branches when a Project is completed or cancelled belongs to M2.6.
+- Worktree removal is non-forced: Git refuses removal when the Worktree has uncommitted or untracked changes, preserving those files and leaving the stored workspace active. The caller must snapshot or otherwise resolve the changes before retrying removal.
+
+### Verification and review
+
+- `uv run pytest tests/unit/pillars/repo_manager/test_reconcile.py -q`: 8 passed. The PostgreSQL removal persistence test passed; the follow-up untracked-change regression tests passed (10 snapshot tests; 18 combined reconciliation and snapshot tests).
+- Final `bash scripts/check.sh`: exit 0; **397 passed**, Ruff formatting/lint, strict mypy, and all three import contracts passed.
+- Final `bash scripts/verify-foundation.sh`: **ALL CHECKS PASSED**.
+- The Standards-axis review found no significant standards issues. The Spec-axis review found that untracked files were omitted from scope, diff, and overlap queries; `GitRunner` now includes non-ignored untracked paths and their diff contents, covered by regression tests. The review also found this status section missing; this section resolves that finding.
+- A separate review suggested force-removing dirty Worktrees. That change was not made because it could discard unsaved Task changes; a regression test verifies Git's refusal preserves the Worktree, branch, active row, and files.

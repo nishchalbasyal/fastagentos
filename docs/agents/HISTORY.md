@@ -81,3 +81,8 @@
 ## 2026-12-16: #30 closed; M2.2 on main
 
 - Owner fast-forwarded `main` to 96ba03c. On it: check.sh 412 passed, 1 skipped; verify-foundation passed. #30 closed. `origin/main` still 1338ea6 (owner pushes).
+
+## 2026-12-16: M2.4 plan accepted (#21 closed); M2.3 plan reviewed
+
+- Copilot committed the M2.4 plan on `m2.4-repo-manager` (9fd127d); corrections A–I verified, links clean, ticket order matches. #21 closed. #22 and #23 startable.
+- Codex applied M2.3 fixes 1–20 to the draft. Review: 1–6 and 8–19 hold; gaps in fixes 7, 14, 20 plus header/base/test-name/headings. Prompt `codex/codex-9-fix-commit-m2.3-plan.md` (A–H, then commit) ready to send.

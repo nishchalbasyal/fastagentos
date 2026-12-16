@@ -12,6 +12,7 @@ SDK_VERSION="0.2.195"
 CONTAINER_NAME="agentos-sdk-probe-$$-$RANDOM"
 PROXY_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 PORT_FILE="$(mktemp "${TMPDIR:-/tmp}/agentos-sdk-probe-port.XXXXXX")"
+OUTPUT_FILE="$(mktemp "${TMPDIR:-/tmp}/agentos-sdk-probe-output.XXXXXX")"
 PROXY_PID=""
 CONTAINER_CREATED=0
 
@@ -32,8 +33,8 @@ cleanup() {
     fi
     wait "$PROXY_PID" >/dev/null 2>&1 || true
   fi
-  if [[ -n "$PORT_FILE" ]] && ! rm -f "$PORT_FILE"; then
-    echo "Failed to remove the probe's temporary port file" >&2
+  if ! rm -f "$PORT_FILE" "$OUTPUT_FILE"; then
+    echo "Failed to remove the probe's temporary files" >&2
     exit_status=1
   fi
   exit "$exit_status"
@@ -79,7 +80,9 @@ if [[ ! "$PROXY_PORT" =~ ^[0-9]+$ ]] || [[ "$PROXY_PORT" == "0" ]]; then
 fi
 
 CONTAINER_PROGRAM="python -m pip install --no-cache-dir claude-agent-sdk==$SDK_VERSION && python -"
+# --interactive keeps the container's stdin open; without it `python -` reads an empty program.
 if ! docker create \
+  --interactive \
   --platform linux/arm64 \
   --name "$CONTAINER_NAME" \
   --add-host host.docker.internal:host-gateway \
@@ -93,7 +96,7 @@ CONTAINER_CREATED=1
 
 python3 "$SCRIPT_DIR/probe_sdk_proxy.py" --check-container "$CONTAINER_NAME"
 
-docker start --attach --interactive "$CONTAINER_NAME" <<'PY'
+docker start --attach --interactive "$CONTAINER_NAME" <<'PY' | tee "$OUTPUT_FILE"
 import asyncio
 import sys
 import time
@@ -168,4 +171,8 @@ except (ClaudeSDKError, RuntimeError) as error:
     raise SystemExit(1) from None
 PY
 
+if ! grep -q '^stream_chunks=' "$OUTPUT_FILE"; then
+  echo "The probe container printed no measurement: the SDK did not run" >&2
+  exit 1
+fi
 echo "SDK container probe passed"

@@ -11,6 +11,7 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agentos.core.errors import AgentOSError
 from agentos.core.ids import new_id
 from agentos.infrastructure.events.model import Event
 from agentos.pillars.repo_manager.git import (
@@ -47,6 +48,10 @@ class _EventBusPort(Protocol):
     def transaction(self) -> AbstractAsyncContextManager[_EventTransactionPort]: ...
 
 
+class _ApprovalVerifier(Protocol):
+    async def verify(self, approval_id: uuid.UUID, project_id: uuid.UUID) -> bool: ...
+
+
 class RepoManagerService:
     def __init__(
         self,
@@ -54,7 +59,7 @@ class RepoManagerService:
         store: RepoStore,
         bus: _EventBusPort,
         workspaces_root: Path,
-        approvals: object,
+        approvals: _ApprovalVerifier,
     ) -> None:
         self.git = git
         self.store = store
@@ -397,6 +402,71 @@ class RepoManagerService:
             await self.store.save_workspace(updated, transaction.session)
             await transaction.record(event)
         return IntegrationResult(status="integrated", commit=merge_commit)
+
+    async def deliver(self, project_id: uuid.UUID, approval_id: uuid.UUID) -> IntegrationResult:
+        repository = await self.store.repository_by_project(project_id)
+        if repository is None:
+            raise ValueError(f"Project {project_id} has no managed repository.")
+        if repository.status != "prepared":
+            raise ValueError(f"Repository {repository.id} is not ready for Delivery.")
+        if not await self.approvals.verify(approval_id, project_id):
+            raise AgentOSError("Delivery requires explicit user approval.")
+
+        inspection = await self.inspect(repository.path, repository.base_branch)
+        current_branch = os.fsdecode(
+            self.git.run(repository.path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        ).strip()
+        if current_branch != repository.base_branch:
+            raise AgentOSError(
+                f"Delivery requires the recorded checkout to be on base branch "
+                f"{repository.base_branch}."
+            )
+        if any(inspection.dirty.values()):
+            raise AgentOSError("Delivery requires a clean checkout with no untracked files.")
+
+        base_ref = f"refs/heads/{repository.base_branch}"
+        integration_ref = f"refs/heads/{repository.integration_branch}"
+        ancestor = self.git.run_process(
+            repository.path,
+            ["merge-base", "--is-ancestor", "--end-of-options", base_ref, integration_ref],
+        )
+        if ancestor.returncode == 1:
+            return IntegrationResult(status="decision_required")
+        if ancestor.returncode != 0:
+            stderr = os.fsdecode(ancestor.stderr).strip()
+            raise GitError(f"Could not verify Delivery ancestry: {stderr}")
+
+        latest_inspection = await self.inspect(repository.path, repository.base_branch)
+        latest_branch = os.fsdecode(
+            self.git.run(repository.path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        ).strip()
+        if latest_branch != repository.base_branch:
+            raise AgentOSError(
+                f"Delivery requires the recorded checkout to be on base branch "
+                f"{repository.base_branch}."
+            )
+        if any(latest_inspection.dirty.values()):
+            raise AgentOSError("Delivery requires a clean checkout with no untracked files.")
+        self.git.run(
+            repository.path,
+            ["merge", "--ff-only", "--no-edit", "--end-of-options", integration_ref],
+        )
+        delivered_commit = self._resolve_ref(repository.path, base_ref)
+        updated = replace(repository, status="delivered")
+        event = Event(
+            type="repo.repository.delivered",
+            actor="repo_manager",
+            project_id=project_id,
+            payload={
+                "repository_id": str(repository.id),
+                "base_branch": repository.base_branch,
+                "commit": delivered_commit,
+            },
+        )
+        async with self.bus.transaction() as transaction:
+            await self.store.save_repository(updated, transaction.session)
+            await transaction.record(event)
+        return IntegrationResult(status="delivered", commit=delivered_commit)
 
     def _ref_exists(self, repo_path: Path, ref: str) -> bool:
         output = self.git.run(repo_path, ["for-each-ref", "--format=%(refname)", ref])

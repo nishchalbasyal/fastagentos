@@ -364,7 +364,7 @@ Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `t
 
 ## M2.2 Session Manager
 
-**Status (2026-12-16):** code complete on branch `m2.2-session-manager` (merge commit 3d3cc19, then the whole-branch review fixes), not yet merged into `main` and not pushed. Built from the [M2.2 plan](superpowers/plans/2026-12-16-m2.2-session-manager.md): Claude did Tasks 1–3 (#1–#3), Codex Tasks 5a and 5b (#5, #6, branch `m2.2-lifecycle`), Copilot Tasks 4 and 7 (#4, #8, branch `m2.2-claude-adapter`). Claude reviewed each worker branch, including deliberately breaking each fix to confirm a test fails, and merged both.
+**Status (2026-12-16):** code complete and the owner's real call passed, on branch `m2.2-session-manager` (merge commit 3d3cc19, then the whole-branch review fixes), not yet merged into `main` and not pushed. Built from the [M2.2 plan](superpowers/plans/2026-12-16-m2.2-session-manager.md): Claude did Tasks 1–3 (#1–#3), Codex Tasks 5a and 5b (#5, #6, branch `m2.2-lifecycle`), Copilot Tasks 4 and 7 (#4, #8, branch `m2.2-claude-adapter`). Claude reviewed each worker branch, including deliberately breaking each fix to confirm a test fails, and merged both.
 
 ### Scope done
 
@@ -394,10 +394,14 @@ Run on 2026-12-16 after the whole-branch review fixes (Docker 29.9.3, Darwin arm
 
 ### Owner's real call (#4, plan Task 4 Step 6)
 
-**Not run yet.** Command (owner only, with `ANTHROPIC_API_KEY` exported in that terminal):
-`AGENTOS_RUN_REAL_MODEL_TESTS=1 AGENTOS_TEST_MODEL=<model> uv run pytest tests/integration/test_claude_runtime.py -v -s`.
+**Passed** (owner, 2026-12-16, own terminal, key exported only for that run):
+`AGENTOS_RUN_REAL_MODEL_TESTS=1 AGENTOS_TEST_MODEL=claude-opus-5-5 uv run pytest tests/integration/test_claude_runtime.py -v -s`
 
-To record when run: pass or fail, `cost_usd`, `latency_ms`, model, SDK version (`0.2.195`) and the date. The test sets a Cost limit of $0.10 and 3 turns. Its cost is recorded, not asserted to be under the limit, because the SDK can overshoot.
+| Result | Cost | Latency | Model | SDK |
+|---|---|---|---|---|
+| PASSED (structured output returned and checked) | `cost_usd=0.005953` | `latency_ms=7510` | `claude-opus-5-5` | `claude-agent-sdk` 0.2.195 |
+
+The test's Cost limit is $0.10 with 3 turns. The cost is recorded, not asserted under the limit, because the SDK can overshoot.
 
 ### SDK-in-container probe (#8, plan Task 7)
 

@@ -16,10 +16,15 @@ from agentos.infrastructure.events import EventBus, EventTransaction
 from agentos.infrastructure.runtime import FakeRuntime, Hang, Raise, RuntimeResult, UsageUpdate
 from agentos.infrastructure.storage.postgres.engine import create_engine, create_session_factory
 from agentos.infrastructure.storage.postgres.models import (
+    AgentInstanceRow,
+    AgentRow,
+    AgentVersionRow,
     CheckpointRow,
     EventRow,
     ProjectRow,
+    RepositoryRow,
     SessionRow,
+    WorkspaceRow,
 )
 from agentos.pillars.session_manager.interface import CheckpointReason, SessionSpec
 from agentos.pillars.session_manager.manager import SessionManager
@@ -41,8 +46,15 @@ def bus(session_factory: SessionFactory) -> EventBus:
     return EventBus(session_factory)
 
 
+# Worker Sessions must reference a real Specialist instance (link revision 0005).
+_WORKER_INSTANCES: dict[UUID, UUID] = {}
+
+
 async def make_project(session_factory: SessionFactory) -> UUID:
     project_id = new_id()
+    agent_id = new_id()
+    version_id = new_id()
+    instance_id = new_id()
     async with session_factory() as session, session.begin():
         session.add(
             ProjectRow(
@@ -55,14 +67,76 @@ async def make_project(session_factory: SessionFactory) -> UUID:
                 budget_usd=Decimal("10"),
             )
         )
+        session.add(
+            AgentRow(
+                id=agent_id,
+                slug=f"agent-{agent_id}",
+                display_name="Agent",
+                role="worker",
+                origin="builtin",
+            )
+        )
+        await session.flush()
+        session.add(
+            AgentVersionRow(
+                id=version_id,
+                agent_id=agent_id,
+                version="1.0.0",
+                instructions="follow the task",
+                definition={},
+                permissions={},
+                content_sha256="0" * 64,
+                source="builtin",
+            )
+        )
+        await session.flush()
+        session.add(
+            AgentInstanceRow(
+                id=instance_id,
+                project_id=project_id,
+                agent_version_id=version_id,
+                display_name="Specialist",
+                status="working",
+            )
+        )
+    _WORKER_INSTANCES[project_id] = instance_id
     return project_id
+
+
+async def make_workspace(session_factory: SessionFactory, project_id: UUID) -> UUID:
+    repository_id = new_id()
+    workspace_id = new_id()
+    async with session_factory() as session, session.begin():
+        session.add(
+            RepositoryRow(
+                id=repository_id,
+                project_id=project_id,
+                path="/tmp/repo",
+                base_branch="main",
+                base_commit="0" * 40,
+                status="prepared",
+            )
+        )
+        await session.flush()
+        session.add(
+            WorkspaceRow(
+                id=workspace_id,
+                repository_id=repository_id,
+                path=f"/tmp/workspaces/{workspace_id}",
+                branch=f"agentos/project/task-{workspace_id}",
+                base_commit="0" * 40,
+                write_paths=["src"],
+                status="active",
+            )
+        )
+    return workspace_id
 
 
 def make_spec(project_id: UUID, **changes: object) -> SessionSpec:
     values: dict[str, object] = {
         "project_id": project_id,
         "task_id": new_id(),
-        "agent_instance_id": new_id(),
+        "agent_instance_id": _WORKER_INSTANCES[project_id],
         "role": "worker",
         "prompt": "fix it",
         "system_prompt": "follow the task",
@@ -105,7 +179,7 @@ async def insert_session(
                 id=session_id,
                 project_id=project_id,
                 task_id=new_id(),
-                agent_instance_id=new_id(),
+                agent_instance_id=_WORKER_INSTANCES[project_id],
                 role="worker",
                 status=status,
                 model="test-model",
@@ -401,7 +475,7 @@ async def test_checkpoint_calls_snapshotter_only_with_workspace(
     await manager.checkpoint(no_workspace.session_id, "manual")
     assert snapshotter.calls == []
 
-    workspace_id = new_id()
+    workspace_id = await make_workspace(session_factory, project_id)
     with_workspace = await manager.start(make_spec(project_id, workspace_id=workspace_id))
     await manager.wait(with_workspace.session_id)
     checkpoint_id = await manager.checkpoint(with_workspace.session_id, "progress")

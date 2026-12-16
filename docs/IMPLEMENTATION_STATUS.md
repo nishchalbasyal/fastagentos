@@ -519,3 +519,15 @@ This branch implements the Repo Manager Pillar: a hardened host Git boundary; re
 - Final `bash scripts/verify-foundation.sh`: **ALL CHECKS PASSED**.
 - The Standards-axis review found no significant standards issues. The Spec-axis review found that untracked files were omitted from scope, diff, and overlap queries; `GitRunner` now includes non-ignored untracked paths and their diff contents, covered by regression tests. The review also found this status section missing; this section resolves that finding.
 - A separate review suggested force-removing dirty Worktrees. That change was not made because it could discard unsaved Task changes; a regression test verifies Git's refusal preserves the Worktree, branch, active row, and files.
+
+## M2.2–M2.4 integration (controller, 2026-12-16)
+
+**Status:** M2.3 and M2.4 merged into `main` after M2.2, in the contract's order (#31, #32; owner-approved).
+
+- **Merges:** shared files union-merged in merge order: `models.py` (M2.2, M2.3, then M2.4 blocks; imports added only inside the SQLAlchemy list), this document (one section per milestone), and `uv.lock`, regenerated once with `uv lock` (adds only `types-pyyaml`).
+- **Migrations:** `0003` re-chained after `0002`, and `0004` after `0003`, each with its ancestry test updated. Link revision `0005` adds `sessions.agent_instance_id → agent_instances` and `sessions.workspace_id → workspaces`, both `ON DELETE SET NULL` (ADR 0013), with the same keys in the models. Tests in `tests/integration/test_link_migrations.py`. The remaining deferred links are M2.6–M2.8's (ADR 0013 table). M2.5 starts at `0006`.
+- **Tests adjusted for the new keys:** the Session Manager integration tests now create a real Agent, version and Specialist instance per Project (and a real Workspace where one is used), because `sessions` can no longer point at ids that do not exist. The M2.4 migration test now checks that the database is at `0004` after upgrading to `0004`, instead of requiring `0004` to be the newest revision.
+- **Exact table list restored:** `test_migrations.py::test_upgrade_creates_tables` asserts the exact 13 tables at `head` (contract A1).
+- **Import rule:** a fourth import-linter contract keeps the Pillars independent except through each other's `interface` modules (CORE_PILLARS §2 rule 6). Checked both ways: importing another Pillar's `manager` breaks it; importing its `interface` does not.
+- **CORE_PILLARS updated:** the task-context port and `project_max_concurrency` and the stand-in admission policy (§8); the `inspect`, `prepare` and `create_workspace` signatures, the `repo.repository.delivered` event and the Delivery checkout rule (§9); the event catalogue rows for `repo.repository.delivered` and `packages.installation.completed` (§10).
+- **Known gap (follow-up):** the Repo Manager does not yet emit `repo.repository.prepared` or `repo.workspace.created`, which CORE_PILLARS §9 lists. The M2.4 plan did not include them.

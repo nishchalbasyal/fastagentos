@@ -47,13 +47,26 @@ def _new_project(connection: object, slug: str) -> uuid.UUID:
 
 
 def test_upgrade_creates_tables(migrated_db_url: str) -> None:
-    # Subset check: the controller restores the exact set after the M2.2-M2.4 integration.
-    assert {
+    # Exact set at head after the M2.2-M2.4 integration; a new milestone adds its tables here.
+    assert _tables(migrated_db_url) == {
+        "alembic_version",
+        # M2.1
         "projects",
         "events",
         "user_settings",
-        "alembic_version",
-    } <= _tables(migrated_db_url)
+        # M2.2 Session Manager
+        "sessions",
+        "checkpoints",
+        # M2.3 MultiAgent Manager and packages
+        "agents",
+        "agent_versions",
+        "agent_skills",
+        "agent_instances",
+        "package_installations",
+        # M2.4 Repo Manager
+        "repositories",
+        "workspaces",
+    }
 
 
 def test_downgrade_removes_everything(migrated_db_url: str) -> None:

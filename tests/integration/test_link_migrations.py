@@ -1,4 +1,4 @@
-"""Link revision 0005: the foreign keys between the M2.2–M2.4 tables (ADR 0013)."""
+"""Link revision 0005: the foreign keys between the M2.2-M2.4 tables (ADR 0013)."""
 
 from alembic import command
 from alembic.config import Config

@@ -294,9 +294,10 @@ class FeedbackAgent(Protocol):
 - **Assignment:**
   - picks an idle instance of the task's role (one task per instance at a time);
   - builds the `ResourceRequest` from the version defaults and the task estimate;
-  - asks the Resource & Device Manager for admission.
+  - asks the Resource & Device Manager for admission. Until M2.8 a fixed-concurrency policy stands in: inside the assignment transaction, under a per-project lock, it compares the number of `working` instances with the project limit and returns `launch` or `queue`.
+- **Task context:** comes through a `TaskContextProvider` port, never from the Master Agent's tables (rule 3). `TaskAssignmentContext` carries the project and task ids, the role, the task text and write paths, the task's resource estimate, and `project_max_concurrency` (3 when unset).
 - **`WorkerSpec` building:** the system prompt is the version's instructions, plus its skills and workflow, plus the task context. Its tool requests and permission declaration are handed to the policy service for grant composition.
-- **Availability:** an instance becomes `suspended` (unavailable) after 3 consecutive failed sessions, when its budget is exhausted, or when its version is disabled or uninstalled. Its tasks are reassigned to another instance, or to a newly recruited one if the approved roster allows. Otherwise the task escalates.
+- **Availability** (deferred: not implemented in M2.3): an instance becomes `suspended` (unavailable) after 3 consecutive failed sessions, when its budget is exhausted, or when its version is disabled or uninstalled. Its tasks are reassigned to another instance, or to a newly recruited one if the approved roster allows. Otherwise the task escalates.
 - **Performance view:** aggregates evaluations and experience per agent version (read-only queries).
 
 **Not responsible for:** running sessions, deciding permissions (policy does), or scheduling across tasks (the Master Agent does).
@@ -353,7 +354,7 @@ class MultiAgentManager(Protocol):
 - **Integration:**
   - merges the task branch into the integration branch with `--no-ff`;
   - on a conflict, aborts and reports the files.
-- **Final delivery:** merges the integration branch into the user's base branch. This **always** requires approval.
+- **Final delivery:** merges the integration branch into the user's base branch. This **always** requires approval. The user's recorded checkout must be on the base branch and clean; Delivery only fast-forwards it, and a base branch that is not checked out is not updated.
 - **Cleanup:**
   - removes worktrees after integration;
   - keeps task branches until the project is completed or cancelled;
@@ -363,9 +364,9 @@ class MultiAgentManager(Protocol):
 
 ```python
 class RepoManager(Protocol):
-    async def inspect(self, repo_path: Path) -> RepoInspection: ...
-    async def prepare(self, project_id: ProjectId, repo_path: Path, base_branch: str) -> RepositoryRef: ...
-    async def create_workspace(self, task_id: TaskId, write_paths: list[str]) -> Workspace: ...
+    async def inspect(self, repo_path: Path, base_branch: str) -> RepoInspection: ...
+    async def prepare(self, project_id: ProjectId, repo_path: Path, base_branch: str, slug: str) -> RepositoryRef: ...
+    async def create_workspace(self, project_id: ProjectId, task_id: TaskId, write_paths: list[str]) -> Workspace: ...
     async def snapshot(self, workspace_id: WorkspaceId, message: str) -> CommitSha | None: ...
     async def verify_scope(self, workspace_id: WorkspaceId) -> ScopeReport: ...         # query
     async def diff(self, workspace_id: WorkspaceId) -> DiffSummary: ...                 # query
@@ -377,8 +378,9 @@ class RepoManager(Protocol):
 ```
 
 **Events emitted:**
-- `repo.repository.prepared`
+- `repo.repository.prepared`, `repo.repository.delivered`
 - `repo.workspace.created`, `repo.workspace.snapshotted`, `repo.workspace.integrated`, `repo.workspace.conflicted`, `repo.workspace.removed`
+- Not emitted yet (the M2.4 plan left them out; follow-up): `repo.repository.prepared` and `repo.workspace.created`.
 - `repo.scope.violated`
 
 **Events consumed:** none. It is invoked by command, plus the lateral `snapshot` from the Session Manager.
@@ -418,7 +420,9 @@ class RepoManager(Protocol):
 | `feedback.human_feedback.recorded` | Feedback Agent | `target`, `rating` |
 | `workforce.agent.*`, `workforce.task.reassigned`, `workforce.version.registered` | MultiAgent Manager | `agent_instance_id` / `agent_version_id`, `task_id` |
 | `repo.workspace.created` / `.snapshotted` / `.integrated` / `.conflicted` / `.removed` | Repo Manager | `workspace_id`, `branch`, `commit`, `files[]` |
+| `repo.repository.delivered` | Repo Manager | `repository_id`, `base_branch`, `commit` |
 | `repo.scope.violated` | Repo Manager | `workspace_id`, `paths[]` |
+| `packages.installation.completed` | Packages service | `installation_id`, `package_id`, `version`, `digest_sha256` |
 | `policy.permission.granted` / `.denied` / `.revoked` / `.expired` | Policy service | `grant_id`, `kind`, `target`, `session_id` |
 | `policy.approval.requested` / `.resolved` | Policy service | `approval_id`, `kind`, `decision` |
 | `resources.admission.decided` | Resource & Device Manager | `allocation_id`, `decision`, `reason` |

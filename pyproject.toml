@@ -93,3 +93,14 @@ ignore_imports = [
     "agentos.infrastructure.isolation.** -> aiodocker",
 ]
 unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Pillars import each other only through their interface modules (CORE_PILLARS §2 rule 6)"
+type = "independence"
+modules = [
+    "agentos.pillars.session_manager",
+    "agentos.pillars.multi_agent_manager",
+    "agentos.pillars.repo_manager",
+]
+ignore_imports = ["agentos.pillars.** -> agentos.pillars.*.interface"]
+unmatched_ignore_imports_alerting = "none"

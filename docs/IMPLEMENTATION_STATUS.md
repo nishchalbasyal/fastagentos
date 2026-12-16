@@ -531,3 +531,47 @@ This branch implements the Repo Manager Pillar: a hardened host Git boundary; re
 - **Import rule:** a fourth import-linter contract keeps the Pillars independent except through each other's `interface` modules (CORE_PILLARS §2 rule 6). Checked both ways: importing another Pillar's `manager` breaks it; importing its `interface` does not.
 - **CORE_PILLARS updated:** the task-context port and `project_max_concurrency` and the stand-in admission policy (§8); the `inspect`, `prepare` and `create_workspace` signatures, the `repo.repository.delivered` event and the Delivery checkout rule (§9); the event catalogue rows for `repo.repository.delivered` and `packages.installation.completed` (§10).
 - **Known gap (follow-up):** the Repo Manager does not yet emit `repo.repository.prepared` or `repo.workspace.created`, which CORE_PILLARS §9 lists. The M2.4 plan did not include them.
+
+## M2.5 Feedback Agent
+
+### Scope and completed work
+
+This branch implements the Feedback Agent Pillar (`backend/agentos/pillars/feedback_agent/`), built by Claude task by task (issues #33–#42), from the design in [docs/superpowers/specs/2026-12-16-m2.5-feedback-agent-design.md](superpowers/specs/2026-12-16-m2.5-feedback-agent-design.md):
+
+- `evaluate(request)`: scope report and diff from the Repo Manager, pure diff checks, the requested checks through a `CheckRunner` port, one tool-free `feedback_review` Session through the Session Manager, and a verdict from the fixed rules in a pure function (CORE_PILLARS §7).
+- Check runner port in `backend/agentos/infrastructure/checks/` with `FakeCheckRunner`. A crashed check is run once more; a failed check has only its failed tests re-run once; a pass on that re-run is `flaky` and does not count.
+- Diff checks: a likely secret in an added line is `needs_changes` with the flag `forbidden_content`. The finding names the file and the rule, never the text. The secret rules moved from `services/packages/validator.py` into the public `agentos/core/secret_patterns.py`, shared by both; the M2.3 package tests stay green.
+- Replay by `(task_id, attempt)`: a stored verdict other than `error` is returned as is; the same key with another commit raises `EvaluationConflictError`; a stored `error` is evaluated again and its row replaced, so an evaluator break never uses up the Specialist's attempt.
+- `record_human_feedback` and `evaluation_view`. Each evaluation and each human feedback is stored with its event in one transaction.
+
+### Schema
+
+- Migration `0006` (`down_revision = "0005"`) adds `evaluations` and `human_feedback`. `evaluations.workspace_id` → `workspaces` ON DELETE SET NULL and `evaluations.agent_version_id` → `agent_versions` ON DELETE RESTRICT. Tests in `tests/integration/test_m25_migrations.py`.
+- **Deferred link:** `evaluations.task_id` is `NOT NULL` with no foreign key until M2.6 creates `tasks` (ADR 0013 table row). `human_feedback.target_id` is polymorphic and never gets one.
+
+### Controller calls (rulings made while building)
+
+- `EvaluationRequest` gains `project_id`, `agent_version_id` and `evaluated_commit`; `EvaluationResult` gains `flags` (CORE_PILLARS §4 updated).
+- Review outcomes: invalid output is retried once, then checks only with `review_unavailable`; an exhausted budget gives the same; a review Session that ends `failed`, `timed_out` or `interrupted`, or a Session Manager error, is `error`.
+- The review is skipped when the evaluator already broke, when the scope is violated, and when the diff holds forbidden content. In the last case a likely secret never reaches the model or a stored Session.
+- The review Session sets no `workspace_id`, so a suspend can never snapshot the Workspace.
+- A crash during the failed-test re-run counts as a crash, not as a persistent failure.
+- Optional checks: a failure is an informational finding; two crashes give `check_unavailable`, not `error`.
+- The review prompt carries every changed path and at most 200 KiB of diff, flagged `diff_truncated` beyond that.
+- `EvaluationRequest` refuses repeated acceptance criteria and repeated check names. `evaluations.attempt` has `CHECK attempt >= 1`.
+- CORE_PILLARS §7 now records the forbidden-content rule, the flags and the review outcomes; §10 adds `attempt` to the started payload and `flags[]` to the completed payload.
+
+### Deferred
+
+- Real check containers and real review model calls: M2.7. Until then the check runner is `FakeCheckRunner` and review Sessions run on `FakeRuntime`.
+- A review Session with `Read`, `Grep` and `Glob` on a read-only Workspace mount: M2.7, with container Sessions.
+- Detecting a project's check commands: the caller passes them (detection was deferred in M2.4).
+- Mapping model tiers to models: the review model is a constructor parameter until M2.6.
+
+### Verification
+
+- End-to-end tests (`tests/integration/pillars/feedback_agent/test_feedback_agent.py`) use a real Repo Manager on a hostile fixture repository, a real Session Manager on `FakeRuntime`, scripted checks and real PostgreSQL. They cover all four verdicts, a flaky test re-run once, human feedback and its event, the evaluation view, no secret text in the stored evaluation, events or Sessions, and a Workspace left unchanged by evaluation.
+- `uv run pytest tests/unit/pillars/feedback_agent tests/integration/pillars/feedback_agent -q`: 55 passed.
+- `bash scripts/check.sh`: exit 0; **618 passed, 1 skipped** (the opt-in real-model test), with Ruff, strict mypy and the import contracts.
+- `bash scripts/verify-foundation.sh`: **ALL CHECKS PASSED**.
+- `python3 scripts/check_doc_links.py .`: no broken links.

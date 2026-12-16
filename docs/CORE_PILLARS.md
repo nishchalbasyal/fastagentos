@@ -80,8 +80,8 @@ These live in each owner's `interface` module as frozen Pydantic models. They ap
 | `Assignment` | MultiAgent Manager | `task_id`, `agent_instance_id`, `decision` (`launch`/`queue`/`reduce`/`reject`), `allocation_id`, `reason` |
 | `SessionSpec` | Session Manager | `role` (`master`/`feedback_review`/`feedback_check`/`worker`), `project_id`, `task_id?`, `agent_instance_id?`, `prompt`, `system_prompt`, `output_schema?`, `model`, `max_turns`, `budget_usd`, `timeout_s`, `environment` (`HostEnvironment` or `ContainerEnvironment(workspace_id, grant_id, allocation_id, image, mode)`), `resume_from?` |
 | `SessionResult` | Session Manager | `status`, `structured_output?`, `final_text`, `cost_usd`, `turns`, `checkpoint_id?`, `error?` |
-| `EvaluationRequest` | Feedback Agent | `task_id`, `workspace_id`, `acceptance_criteria[]`, `checks[]` (commands), `attempt` |
-| `EvaluationResult` | Feedback Agent | `verdict` (`pass`/`needs_changes`/`fail`/`error`), `findings[]`, `check_results[]`, `evaluation_id` |
+| `EvaluationRequest` | Feedback Agent | `project_id`, `task_id`, `workspace_id`, `agent_version_id`, `evaluated_commit`, `acceptance_criteria[]`, `checks[]` (commands), `attempt` |
+| `EvaluationResult` | Feedback Agent | `verdict` (`pass`/`needs_changes`/`fail`/`error`), `flags[]`, `findings[]`, `check_results[]`, `evaluation_id` |
 | `Workspace` | Repo Manager | `id`, `task_id`, `path`, `branch`, `base_commit`, `write_paths[]` |
 | `ExecutionGrant` | Policy service | See [ISOLATION_ARCHITECTURE.md §6](ISOLATION_ARCHITECTURE.md#6-execution-grants) |
 | `ResourceRequest` / `ResourceAllocation` | Resource & Device Manager | See [RESOURCE_AND_DEVICE_MANAGEMENT.md §5](RESOURCE_AND_DEVICE_MANAGEMENT.md#5-admission-scheduling) |
@@ -249,9 +249,16 @@ Recovery resumes from the most recent checkpoint. The resume prompt lists the co
    |---|---|
    | A scope violation | `fail` |
    | A required check fails | `needs_changes` |
+   | A likely secret in an added line (flag `forbidden_content`) | `needs_changes` |
    | The review rejects any criterion | `needs_changes` |
    | Everything passes | `pass` |
    | The evaluator itself broke | `error` |
+
+   When several hold, the first row wins, except that an evaluator break is `error` whatever else happened.
+
+   - **Forbidden content.** "Likely secret" means only the secret rules in `agentos/core/secret_patterns.py` (`sk-ant-`, private-key headers, `AKIA…`, GitHub and Slack tokens, a `.env` file). The finding names the file and the rule, never the matched text. When it holds, the review is skipped, so the secret never reaches a model or a stored Session. A large binary or a large diff is an informational finding only.
+   - **Flags** on the result: `review_unavailable`, `forbidden_content`, `check_unavailable` (an optional check crashed twice), `diff_truncated` (the review saw at most 200 KiB of diff), `flaky` (a failed check passed on its single re-run).
+   - **Review outcomes.** Invalid output is retried once, then the verdict comes from the checks alone with `review_unavailable`; an exhausted budget gives the same. A review Session that ends `failed`, `timed_out` or `interrupted`, or a Session Manager error, means the evaluator broke: `error`.
 
 5. **Recording.** Writes the evaluation and stores human feedback.
 
@@ -416,7 +423,7 @@ class RepoManager(Protocol):
 | `master.project.escalated` | Master Agent | `approval_id`, `reason` |
 | `session.started` / `.progress` / `.checkpointed` | Session Manager | `session_id`, `role`; progress: `kind`, `summary`, `tokens`, `cost_usd` |
 | `session.completed` / `.failed` / `.interrupted` / `.recovered` / `.budget_exhausted` / `.timed_out` | Session Manager | `session_id`, `status`, `reason`, `checkpoint_id` |
-| `feedback.evaluation.started` / `.completed` | Feedback Agent | `evaluation_id`, `task_id`, `verdict`, `finding_count` |
+| `feedback.evaluation.started` / `.completed` | Feedback Agent | `evaluation_id`, `task_id`; started: `attempt`; completed: `verdict`, `finding_count`, `flags[]` |
 | `feedback.human_feedback.recorded` | Feedback Agent | `target`, `rating` |
 | `workforce.agent.*`, `workforce.task.reassigned`, `workforce.version.registered` | MultiAgent Manager | `agent_instance_id` / `agent_version_id`, `task_id` |
 | `repo.workspace.created` / `.snapshotted` / `.integrated` / `.conflicted` / `.removed` | Repo Manager | `workspace_id`, `branch`, `commit`, `files[]` |

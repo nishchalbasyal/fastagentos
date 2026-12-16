@@ -7,7 +7,7 @@ Binding shared rules: `docs/agents/contract.md` (in your worktree, or `git show 
 Read first, before anything else:
 1. GLOSSARY.md at the repo root. Use its words: "Specialist", never "worker", in product text.
 2. The spec, docs/superpowers/specs/2026-12-16-first-three-pillars-spec.md: what your Pillar must do. Its Acceptance section lists the Friday demo minimum.
-3. Your GitHub issues at https://github.com/nishchalbasyal/fastagentos/issues: #21–#29 (M2.4, Copilot). Work them in order; each issue's acceptance criteria are your definition of done. Never create, edit, comment on or close GitHub issues. Report in your task report; the controller closes them.
+3. Your GitHub issues at https://github.com/nishchalbasyal/fastagentos/issues: #22–#29 (M2.4, Copilot). Work them in order; each issue's acceptance criteria are your definition of done. Never create, edit, comment on or close GitHub issues. Report in your task report; the controller closes them.
 
 
 Before anything else, in a terminal in your worktree, export exactly:
@@ -19,11 +19,11 @@ How to work, one task at a time, in plan order:
 2. Implement only what the task says. Run the task's tests (pass), then `bash scripts/check.sh` (exit 0) and, for the
    acceptance task, `bash scripts/verify-foundation.sh` (ALL CHECKS PASSED). Save outputs.
 3. Commit on `m2.4-repo-manager` only: conventional message ending "(M2.4)", files staged by name.
-4. Write a report to "/Users/nishchalbasyal/code/AI System/.superpowers/parallel-dev/reports/copilot-M2.4-task-<N>.md":
+4. Report in chat after each task (no report file):
    files changed, test names, the RED and GREEN results (counts), check.sh result, commit id, anything you were unsure of.
 
 Hard rules:
-- Work only inside your worktree. Never edit files in "/Users/nishchalbasyal/code/AI System" except your report files.
+- Work only inside your worktree. Never edit files in "/Users/nishchalbasyal/code/AI System".
 - Never open, print or copy any `.env`. Never use or ask for an API key. Never touch the developer database (container
   `agentos-postgres-1`, compose project `agentos`) or another milestone's test stack.
 - No push, no merge, no rebase, no amend, no force, no branch other than `m2.4-repo-manager`.

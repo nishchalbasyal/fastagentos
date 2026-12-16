@@ -1,5 +1,7 @@
 # Resume M2.5 Feedback Agent (Claude builds it, owner's choice 2026-12-16)
 
+**DONE 2026-12-16:** Tasks 9 and 10 and the final review fixes are committed (1e96615, 286f846, 837e617); check.sh 625 passed, verify-foundation ALL CHECKS PASSED. Nothing below needs doing. Next: the owner reviews the branch; nothing is pushed or merged, and issues #33–#43 are still open.
+
 Work in `/Users/nishchalbasyal/code/agentos-m2.5`, branch `m2.5-feedback-agent`. No push, no merge.
 Use superpowers:executing-plans on `docs/superpowers/plans/2026-12-16-m2.5-feedback-agent.md` (issues #33–#42).
 Ledger (source of truth for progress and rulings): `.superpowers/sdd/2026-12-16-m2.5-feedback-agent/progress.md`.

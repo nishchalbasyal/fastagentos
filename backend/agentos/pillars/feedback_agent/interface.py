@@ -51,7 +51,7 @@ class EvaluationRequest(BaseModel, frozen=True):
 class Finding(BaseModel, frozen=True):
     """One piece of evidence behind a verdict."""
 
-    kind: Literal["criterion", "check", "scope", "diff"]
+    kind: Literal["criterion", "check", "scope", "diff", "evaluator"]
     status: str
     detail: str
     criterion: str | None = None

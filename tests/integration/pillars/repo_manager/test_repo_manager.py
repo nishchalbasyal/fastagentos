@@ -14,7 +14,7 @@ from agentos.infrastructure.storage.postgres.models import EventRow, ProjectRow,
 from agentos.pillars.repo_manager.git import GitRunner
 from agentos.pillars.repo_manager.manager import RepoManagerService
 from agentos.pillars.repo_manager.postgres import PostgresRepoStore
-from tests.repo_manager_fixtures import hostile_repo
+from tests.repo_manager_fixtures import fixture_git, hostile_repo
 from tests.unit.pillars.repo_manager.fakes import FakeApprovals
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -81,6 +81,71 @@ async def test_snapshot_state_and_event_commit_atomically(
             )
 
         assert stored_workspace is not None and stored_workspace.head_commit is None
+        assert events == []
+        assert_no_markers(tmp_path)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_integrate_state_and_event_persist_together(
+    fresh_db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = Config(_REPO_ROOT / "alembic.ini")
+    config.attributes["database_url"] = fresh_db_url
+    command.upgrade(config, "0004")
+    engine = create_async_engine(fresh_db_url)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    project_id = uuid.uuid4()
+    try:
+        async with session_factory() as session, session.begin():
+            session.add(
+                ProjectRow(
+                    id=project_id,
+                    name="test",
+                    slug=f"test-{project_id.hex[:8]}",
+                    goal="test",
+                    repo_path="/unused",
+                    base_branch="main",
+                    budget_usd=Decimal("5"),
+                    spent_usd=Decimal("0"),
+                )
+            )
+
+        repo = hostile_repo(tmp_path)
+        manager = RepoManagerService(
+            git=GitRunner(),
+            store=PostgresRepoStore(session_factory),
+            bus=EventBus(session_factory),
+            workspaces_root=tmp_path / "workspaces",
+            approvals=FakeApprovals(),
+        )
+        await manager.prepare(project_id, repo, "main", "atomic")
+        workspace = await manager.create_workspace(project_id, uuid.uuid4(), ["src"])
+        (workspace.path / "src" / "task.py").write_text("integrate\n", encoding="utf-8")
+        fixture_git(workspace.path, "add", "--", "src/task.py")
+        fixture_git(workspace.path, "commit", "-m", "task change")
+
+        async def fail_record(transaction: EventTransaction, event: Event) -> StoredEvent:
+            raise RuntimeError("event record failure")
+
+        monkeypatch.setattr(EventTransaction, "record", fail_record)
+        with pytest.raises(RuntimeError, match="event record failure"):
+            await manager.integrate(workspace.id)
+
+        async with session_factory() as session:
+            stored_workspace = await session.get(WorkspaceRow, workspace.id)
+            events = (
+                (
+                    await session.execute(
+                        select(EventRow).where(EventRow.type == "repo.workspace.integrated")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+        assert stored_workspace is not None and stored_workspace.status == "active"
         assert events == []
         assert_no_markers(tmp_path)
     finally:

@@ -5,6 +5,7 @@ import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from subprocess import CompletedProcess
 
 from agentos.core.errors import AgentOSError
 
@@ -44,6 +45,19 @@ class GitRunner:
         *,
         environment: Mapping[str, str] | None = None,
     ) -> bytes:
+        result = self.run_process(repo_path, args, environment=environment)
+        if result.returncode != 0:
+            stderr = os.fsdecode(result.stderr).strip()
+            raise GitError(f"Git command failed ({result.returncode}): {stderr}")
+        return result.stdout
+
+    def run_process(
+        self,
+        repo_path: Path | None,
+        args: Sequence[str],
+        *,
+        environment: Mapping[str, str] | None = None,
+    ) -> CompletedProcess[bytes]:
         if not args:
             raise ValueError("A Git subcommand is required.")
 
@@ -89,10 +103,7 @@ class GitRunner:
             )
         except subprocess.TimeoutExpired as exc:
             raise GitError(f"Git command timed out after {self._timeout} seconds.") from exc
-        if result.returncode != 0:
-            stderr = os.fsdecode(result.stderr).strip()
-            raise GitError(f"Git command failed ({result.returncode}): {stderr}")
-        return result.stdout
+        return result
 
     def diff_paths(self, repo_path: Path) -> list[str]:
         return self.changed_paths(repo_path, "HEAD")

@@ -1,6 +1,7 @@
 """PostgreSQL implementation of the Repo Manager persistence contract."""
 
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -90,6 +91,8 @@ class PostgresRepoStore:
         else:
             row.head_commit = workspace.head_commit
             row.status = workspace.status
+            if workspace.status == "integrated" and row.integrated_at is None:
+                row.integrated_at = datetime.now(UTC)
 
     async def workspace(
         self, workspace_id: uuid.UUID, session: AsyncSession | None = None

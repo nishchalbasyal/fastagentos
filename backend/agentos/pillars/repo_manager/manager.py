@@ -23,6 +23,7 @@ from agentos.pillars.repo_manager.git import (
 from agentos.pillars.repo_manager.interface import (
     DiffSummary,
     FileOverlap,
+    IntegrationResult,
     RepoInspection,
     RepositoryRef,
     ScopeReport,
@@ -202,6 +203,20 @@ class RepoManagerService:
                 ["update-ref", "-d", "--end-of-options", branch_ref, base_commit],
             )
             raise
+        try:
+            self.git.run(
+                workspace_path,
+                ["symbolic-ref", "--end-of-options", "HEAD", branch_ref],
+            )
+        except GitError:
+            self.git.run(
+                repository.path, ["worktree", "remove", "--force", "--", str(workspace_path)]
+            )
+            self.git.run(
+                repository.path,
+                ["update-ref", "-d", "--end-of-options", branch_ref, base_commit],
+            )
+            raise
 
         workspace = Workspace(
             id=new_id(),
@@ -299,6 +314,90 @@ class RepoManagerService:
             if len(workspace_ids) > 1
         ]
 
+    async def integrate(self, workspace_id: uuid.UUID) -> IntegrationResult:
+        workspace = await self.store.workspace(workspace_id)
+        if workspace is None:
+            raise ValueError(f"Workspace {workspace_id} does not exist.")
+        if workspace.status != "active":
+            raise ValueError(f"Workspace {workspace_id} is not active.")
+        repository = await self.store.repository(workspace.repository_id)
+        if repository is None or repository.integration_branch is None:
+            raise ValueError(f"Repository {workspace.repository_id} has no integration branch.")
+
+        integration_ref = f"refs/heads/{repository.integration_branch}"
+        task_ref = f"refs/heads/{workspace.branch}"
+        integration_commit = self._resolve_ref(repository.path, integration_ref)
+        task_commit = self._resolve_ref(repository.path, task_ref)
+        merge = self.git.run_process(
+            repository.path,
+            [
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "-z",
+                "--end-of-options",
+                integration_ref,
+                task_ref,
+            ],
+        )
+        if merge.returncode == 1:
+            conflicts = self._merge_conflicts(merge.stdout)
+            updated = replace(workspace, status="conflicted")
+            event = Event(
+                type="repo.workspace.conflicted",
+                actor="repo_manager",
+                project_id=repository.project_id,
+                task_id=workspace.task_id,
+                payload={
+                    "workspace_id": str(workspace.id),
+                    "branch": workspace.branch,
+                    "conflicts": list(conflicts),
+                },
+            )
+            async with self.bus.transaction() as transaction:
+                await self.store.save_workspace(updated, transaction.session)
+                await transaction.record(event)
+            return IntegrationResult(status="conflicted", conflicts=tuple(conflicts))
+        if merge.returncode != 0:
+            stderr = os.fsdecode(merge.stderr).strip()
+            raise GitError(f"Git merge-tree failed ({merge.returncode}): {stderr}")
+
+        tree = self._merge_tree_id(merge.stdout)
+        merge_commit = os.fsdecode(
+            self.git.run(
+                repository.path,
+                [
+                    "commit-tree",
+                    tree,
+                    "-p",
+                    integration_commit,
+                    "-p",
+                    task_commit,
+                    "-m",
+                    f"AgentOS: integrate {workspace.branch}",
+                ],
+            )
+        ).strip()
+        self._advance_integration_ref(
+            repository.path, integration_ref, merge_commit, integration_commit
+        )
+        updated = replace(workspace, status="integrated")
+        event = Event(
+            type="repo.workspace.integrated",
+            actor="repo_manager",
+            project_id=repository.project_id,
+            task_id=workspace.task_id,
+            payload={
+                "workspace_id": str(workspace.id),
+                "branch": workspace.branch,
+                "commit": merge_commit,
+            },
+        )
+        async with self.bus.transaction() as transaction:
+            await self.store.save_workspace(updated, transaction.session)
+            await transaction.record(event)
+        return IntegrationResult(status="integrated", commit=merge_commit)
+
     def _ref_exists(self, repo_path: Path, ref: str) -> bool:
         output = self.git.run(repo_path, ["for-each-ref", "--format=%(refname)", ref])
         return os.fsdecode(output).strip() == ref
@@ -340,6 +439,45 @@ class RepoManagerService:
                     raise
                 if attempt == 2:
                     raise GitError(f"Git index lock remained after three attempts: {exc}") from exc
+                time.sleep(0.05 * (2**attempt))
+
+    def _resolve_ref(self, repo_path: Path, ref: str) -> str:
+        return os.fsdecode(
+            self.git.run(repo_path, ["rev-parse", "--verify", "--end-of-options", ref])
+        ).strip()
+
+    @staticmethod
+    def _merge_tree_id(output: bytes) -> str:
+        first_field = output.split(b"\0", maxsplit=1)[0].strip()
+        tree = os.fsdecode(first_field)
+        if re.fullmatch(r"[0-9a-f]{40}", tree) is None:
+            raise GitError("Git merge-tree did not return a valid SHA-1 tree id.")
+        return tree
+
+    @staticmethod
+    def _merge_conflicts(output: bytes) -> list[str]:
+        fields = output.split(b"\0")
+        if fields and re.fullmatch(rb"[0-9a-f]{40}", fields[0].strip()) is not None:
+            fields = fields[1:]
+        if b"" in fields:
+            fields = fields[: fields.index(b"")]
+        return sorted(os.fsdecode(path) for path in fields if path)
+
+    def _advance_integration_ref(
+        self, repo_path: Path, ref: str, new_commit: str, old_commit: str
+    ) -> None:
+        args = ["update-ref", "--end-of-options", ref, new_commit, old_commit]
+        for attempt in range(3):
+            try:
+                self.git.run(repo_path, args)
+                return
+            except GitError as exc:
+                if "lock" not in str(exc).lower():
+                    raise
+                if attempt == 2:
+                    raise GitError(
+                        f"Integration ref lock remained after three attempts: {exc}"
+                    ) from exc
                 time.sleep(0.05 * (2**attempt))
 
 

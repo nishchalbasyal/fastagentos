@@ -173,6 +173,10 @@ async def test_create_workspace_uses_injected_root_and_integration_head(tmp_path
     assert workspace.branch == f"agentos/demo/task-{task_id.hex[-12:]}"
     assert workspace.base_commit == integration_head
     assert fixture_git(workspace.path, "rev-parse", "HEAD").decode().strip() == integration_head
+    assert (
+        fixture_git(workspace.path, "symbolic-ref", "--short", "HEAD").decode().strip()
+        == workspace.branch
+    )
     assert_no_markers(tmp_path)
 
 

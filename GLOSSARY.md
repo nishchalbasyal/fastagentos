@@ -23,8 +23,17 @@ One of the five core system components that manage and support AgentOS operation
 **Master Agent**:
 The **Pillar** that plans each **Project** and decides what happens next. It uses an AI model to help plan, and it cannot edit project files or run commands itself.
 
+**Session Manager**:
+The **Pillar** that manages every **Session**. It starts and monitors Sessions, enforces their **Cost limits**, records checkpoints, and supports recovery when a Session is interrupted.
+
 **Feedback Agent**:
 The **Pillar** that checks whether a **Specialist**'s work is good enough, by reviewing the code with an AI model and running tests.
+
+**MultiAgent Manager**:
+The **Pillar** that decides which **Agent instance** handles each **Task**. It installs **Agent packages**, proposes the **Project**'s **Roster**, recruits Agent instances, and assigns Tasks to them.
+
+**Repo Manager**:
+The **Pillar** that manages the user's Git repository. It creates a separate Git worktree for each **Task**, controls which files the Task can change, checks the changes, integrates completed work, and delivers it only after the user's approval.
 
 ### Agents
 

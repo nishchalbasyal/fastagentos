@@ -67,3 +67,8 @@
 - Recorded in the plan (538e307): the integration-only test layout and the executor split. The plan's checkboxes are now current. Refactors deferred until after the demo.
 - `m2.2-session-manager` = 538e307: `check.sh` 410 passed, 1 skipped; `verify-foundation` passed. Not pushed.
 - #7 stays open only because #4 blocks it: the owner's real call, with its cost and latency recorded.
+
+## 2026-12-16: owner real call passed; #4 and #7 closed
+
+- Owner ran the opt-in real call: PASSED, cost_usd=0.005953, latency_ms=7510 (claude-opus-5-5, SDK 0.2.195). Recorded in `docs/IMPLEMENTATION_STATUS.md` on `m2.2-session-manager` (678e086, not pushed).
+- #4 and #7 closed with verification comments. M2.2 demo minimum reached. Open: #8 probe (owner, may follow the merge) and #30 merge into `main` (owner approval).

@@ -247,7 +247,7 @@ Every control maps to a command on the owning component and produces an audit ev
 | Gateway reachability | `host.docker.internal` reaches host `127.0.0.1` through the relay (probe-verified) | Needs a bridge-address binding (see [ISOLATION_ARCHITECTURE.md §12](ISOLATION_ARCHITECTURE.md#12-security-limitations)) |
 | `noexec` on bind mounts | not available per path | not available per path (possible with extra mount tooling; not planned) |
 | Network bandwidth | not measured | not measured |
-| Windows | not a v1 target | — |
+| Windows | Desktop Beta platform since [ADR 0019](decisions/0019-desktop-beta-platforms-and-distribution.md): capacity domains are the Windows host and the WSL2 VM (its limits from `.wslconfig`); adapters arrive in M2.8. Superseded text: "not a v1 target" | — |
 
 ## 10. Interface and data
 

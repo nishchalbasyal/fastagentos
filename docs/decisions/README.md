@@ -14,13 +14,15 @@ Each ADR records one decision: its context, the decision itself, its consequence
 | [0008](0008-community-distribution-via-hub.md) | Separate AgentOS Hub with a versioned REST contract | Accepted |
 | [0009](0009-five-core-pillars.md) | Five core pillars; specialists are data-defined workers | Accepted |
 | [0010](0010-container-isolated-execution-plane.md) | Container-isolated execution plane with a credential-injecting Agent Gateway | Superseded by [0015](0015-provider-neutral-gateway-and-runner-images.md) |
-| [0011](0011-resource-and-device-manager.md) | Resource & Device Manager as shared infrastructure with admission control | Accepted |
+| [0011](0011-resource-and-device-manager.md) | Resource & Device Manager as shared infrastructure with admission control | Accepted; platform scope superseded in part by [0019](0019-desktop-beta-platforms-and-distribution.md) |
 | [0012](0012-python-tooling-and-ids.md) | Python tooling, UUIDv7 identifiers and the append-only event log | Accepted |
 | [0013](0013-deferred-foreign-keys.md) | Deferred foreign keys across milestones M2.2–M2.4 | Accepted |
 | [0014](0014-model-providers-and-agent-runtimes.md) | Model providers and agent runtimes are separate; officially permitted auth only | Accepted |
 | [0015](0015-provider-neutral-gateway-and-runner-images.md) | Provider-neutral Agent Gateway and one runner image per runtime | Accepted |
 | [0016](0016-capability-based-workforce.md) | Capability-based Workforce, package v1alpha2, optional workflows | Accepted |
 | [0017](0017-claude-code-subscription-mode.md) | Official Claude Code subscription mode, host Pillar Sessions only | Proposed |
+| 0018 | Desktop shell framework, decided after the M2.9b spike | Reserved |
+| [0019](0019-desktop-beta-platforms-and-distribution.md) | Desktop Beta on macOS and Windows, Linux next; managed backend runtime; narrow OS-specific code | Accepted |
 
 ## Template
 

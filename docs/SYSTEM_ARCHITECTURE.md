@@ -297,5 +297,5 @@ Each needs a version check and a one-line ADR note.
 |---|---|---|
 | Local (default) | `docker compose` PostgreSQL on `127.0.0.1` | Phase 2 |
 | Remote database | Any PostgreSQL ≥ 16 via `AGENTOS_DATABASE_URL` with `sslmode=require` | Phase 2 (configuration only) |
-| Linux host | Same, plus a Linux-specific gateway binding ([ISOLATION_ARCHITECTURE.md §12](ISOLATION_ARCHITECTURE.md#12-security-limitations)) | Designed for, not tested |
-| Windows | — | Not a v1 target |
+| Linux host | Same, plus a Linux-specific gateway binding ([ISOLATION_ARCHITECTURE.md §12](ISOLATION_ARCHITECTURE.md#12-security-limitations)) | Designed for, not tested; next after the Desktop Beta ([ADR 0019](decisions/0019-desktop-beta-platforms-and-distribution.md)) |
+| Windows 11 | Same, through Docker Desktop with the WSL2 backend | Desktop Beta ([ADR 0019](decisions/0019-desktop-beta-platforms-and-distribution.md)). Superseded text: "Not a v1 target" |

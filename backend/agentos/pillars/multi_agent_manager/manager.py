@@ -23,6 +23,8 @@ from agentos.pillars.multi_agent_manager.interface import (
     TaskAssignmentContext,
     TaskContextProvider,
     VersionSource,
+    WorkerSpec,
+    WorkerSpecSource,
 )
 from agentos.services.packages.interface import (
     PackageConflictError,
@@ -57,6 +59,12 @@ class _AgentRepository(Protocol):
     ) -> Assignment: ...
 
     async def release(self, instance_id: UUID) -> None: ...
+
+    async def retire(self, instance_id: UUID) -> None: ...
+
+    async def worker_spec_source(
+        self, instance_id: UUID, context: TaskAssignmentContext
+    ) -> WorkerSpecSource: ...
 
 
 class MultiAgentManager:
@@ -131,6 +139,106 @@ class MultiAgentManager:
     async def release(self, instance_id: UUID) -> None:
         await self._repository.release(instance_id)
 
+    async def retire(self, instance_id: UUID) -> None:
+        await self._repository.retire(instance_id)
+
+    async def worker_spec(self, instance_id: UUID, task_id: UUID) -> WorkerSpec:
+        if self._task_context_provider is None:
+            raise RuntimeError("TaskContextProvider is required for WorkerSpec assembly")
+        context = await self._task_context_provider.get_task_context(task_id)
+        if context.task_id != task_id:
+            raise ValueError("TaskContextProvider returned context for a different Task")
+
+        source = await self._repository.worker_spec_source(instance_id, context)
+        package_installation_id = source.source.package_installation_id
+        if package_installation_id is None:
+            raise PackageInstallationError("Agent version has no installed package")
+        package = await self._package_catalog.load_installed(package_installation_id)
+        package_version = package.manifest.get("version")
+        package_role = package.manifest.get("role")
+        if (
+            package.agent != source.definition.definition
+            or package.instructions_body != source.definition.instructions
+            or package.permissions != source.definition.permissions
+            or package_version != source.definition.version
+            or package_role != source.definition.role
+        ):
+            raise PackageConflictError("installed package does not match the registered Agent")
+        if _skills_by_name(package.skills) != _skills_by_name(source.definition.skills):
+            raise PackageConflictError("installed package skills do not match the registered Agent")
+
+        definition = source.definition.definition
+        model = definition.get("model")
+        tools = definition.get("tools")
+        resources = definition.get("resources")
+        workflow_config = definition.get("workflows")
+        skill_names = tuple(_string_items(definition.get("skills"), "skills"))
+        if not isinstance(model, dict) or not isinstance(model.get("tier"), str):
+            raise PackageInstallationError("registered Agent model tier is invalid")
+        if not isinstance(tools, dict):
+            raise PackageInstallationError("registered Agent tools are invalid")
+        if not isinstance(resources, dict):
+            raise PackageInstallationError("registered Agent resource defaults are invalid")
+        if not isinstance(workflow_config, dict):
+            raise PackageInstallationError("registered Agent workflow is invalid")
+        workflow_name = workflow_config.get("default")
+        if not isinstance(workflow_name, str):
+            raise PackageInstallationError("registered Agent has no default workflow")
+        workflow = package.workflows.get(workflow_name)
+        if workflow is None:
+            raise PackageInstallationError("registered Agent default workflow is unavailable")
+        steps = workflow.get("steps")
+        if not isinstance(steps, list):
+            raise PackageInstallationError("registered Agent workflow steps are invalid")
+
+        registered_skills = _skills_by_name(source.definition.skills)
+        if len(set(skill_names)) != len(skill_names) or set(registered_skills) != set(skill_names):
+            raise PackageConflictError("registered Agent skill names do not match its definition")
+        skill_sections: list[str] = []
+        for name in skill_names:
+            skill = registered_skills[name]
+            content = skill.get("content")
+            if not isinstance(content, str):
+                raise PackageInstallationError("registered Agent skill content is invalid")
+            skill_sections.append(f"## Skill: {name}\n{content.rstrip()}")
+
+        workflow_lines: list[str] = []
+        for index, step in enumerate(steps, start=1):
+            if not isinstance(step, dict):
+                raise PackageInstallationError("registered Agent workflow step is invalid")
+            step_id = step.get("id")
+            instruction = step.get("instruction")
+            if not isinstance(step_id, str) or not isinstance(instruction, str):
+                raise PackageInstallationError("registered Agent workflow step is invalid")
+            workflow_lines.append(f"{index}. {step_id}: {instruction}")
+
+        sections = [source.definition.instructions.rstrip(), *skill_sections]
+        sections.extend(
+            (
+                f"## Workflow: {workflow_name}\n" + "\n".join(workflow_lines),
+                "\n".join(
+                    (
+                        "## Task",
+                        f"Title: {context.title}",
+                        "Acceptance criteria:",
+                        *(f"- {criterion}" for criterion in context.acceptance_criteria),
+                        f"Write paths: {', '.join(context.write_paths)}",
+                    )
+                ),
+            )
+        )
+        required_tools = _string_items(tools.get("required"), "required tools")
+        optional_tools = _string_items(tools.get("optional"), "optional tools")
+        return WorkerSpec(
+            agent_version_id=source.agent_version_id,
+            system_prompt="\n\n".join(sections) + "\n",
+            skills=skill_names,
+            model=model["tier"],
+            tools_requested=(*required_tools, *optional_tools),
+            permissions_declared=source.definition.permissions,
+            default_resources=resources,
+        )
+
     async def handle_installation_completed(self, event: Event) -> UUID:
         if event.type != "packages.installation.completed":
             raise PackageInstallationError("event is not a package installation completion")
@@ -195,3 +303,24 @@ class MultiAgentManager:
             source_ref=package.installation_source_ref,
         )
         return await self.register_version(definition, source)
+
+
+def _string_items(value: JsonValue | None, field: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise PackageInstallationError(f"registered Agent {field} are invalid")
+    items: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise PackageInstallationError(f"registered Agent {field} are invalid")
+        items.append(item)
+    return tuple(items)
+
+
+def _skills_by_name(skills: tuple[dict[str, JsonValue], ...]) -> dict[str, dict[str, JsonValue]]:
+    result: dict[str, dict[str, JsonValue]] = {}
+    for skill in skills:
+        name = skill.get("name")
+        if not isinstance(name, str) or name in result:
+            raise PackageInstallationError("registered Agent skill content is invalid")
+        result[name] = skill
+    return result

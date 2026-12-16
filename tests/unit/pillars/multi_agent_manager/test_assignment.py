@@ -14,6 +14,7 @@ from agentos.pillars.multi_agent_manager.interface import (
     RosterVersion,
     TaskAssignmentContext,
     VersionSource,
+    WorkerSpecSource,
 )
 from agentos.pillars.multi_agent_manager.manager import MultiAgentManager
 from agentos.services.packages.interface import ValidatedPackage
@@ -101,6 +102,14 @@ class _AssignmentRepository:
         if instance_id in self.working_instance_ids:
             self.working_instance_ids.remove(instance_id)
             self.release_events.append(instance_id)
+
+    async def retire(self, instance_id: UUID) -> None:
+        raise AssertionError("assignment operations do not retire Specialists")
+
+    async def worker_spec_source(
+        self, instance_id: UUID, context: TaskAssignmentContext
+    ) -> WorkerSpecSource:
+        raise AssertionError("assignment operations do not build WorkerSpecs")
 
 
 def _context(project_max_concurrency: int | None = 3) -> TaskAssignmentContext:

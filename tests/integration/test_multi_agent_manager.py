@@ -598,3 +598,233 @@ async def test_one_task_per_instance_and_concurrency_limit(
     assert [event.task_id for event in assignment_events] == [first_task_id, second_task_id]
     assert {event.agent_instance_id for event in assignment_events} == {first.agent_instance_id}
     assert len(release_events) == 1
+
+
+async def _assigned_reference_specialist(
+    migrated_db_url: str,
+    tmp_path: Path,
+) -> tuple[Any, Any, Any, UUID, UUID, UUID, UUID, UUID]:
+    from decimal import Decimal
+
+    from agentos.core.ids import new_id
+    from agentos.infrastructure.storage.postgres.models import ProjectRow
+    from agentos.pillars.multi_agent_manager.interface import ApprovedRoster
+
+    project_id = new_id()
+    task_id = new_id()
+    other_task_id = new_id()
+    task_context_provider = _TaskContexts(
+        {
+            task_context.task_id: task_context
+            for task_context in (
+                TaskAssignmentContext(
+                    project_id=project_id,
+                    task_id=task_id,
+                    role="frontend-developer",
+                    title="Implement a button",
+                    acceptance_criteria=("Keyboard accessible",),
+                    write_paths=("src/button.tsx",),
+                ),
+                TaskAssignmentContext(
+                    project_id=project_id,
+                    task_id=other_task_id,
+                    role="frontend-developer",
+                    title="Unassigned Task",
+                ),
+            )
+        }
+    )
+    (
+        engine,
+        session_factory,
+        _event_bus,
+        manager,
+        installer,
+        source,
+        subscription,
+    ) = await _reference_manager_stack(
+        migrated_db_url, tmp_path, task_context_provider=task_context_provider
+    )
+    await installer.install(
+        source,
+        source="builtin",
+        source_ref="agent_templates/frontend-developer",
+    )
+    installation_event = await anext(subscription)
+    version_id = await manager.handle_installation_completed(installation_event)
+    async with session_factory() as session:
+        session.add(
+            ProjectRow(
+                id=project_id,
+                name="M2.3 WorkerSpec test",
+                slug=f"m23-worker-spec-{project_id.hex}",
+                goal="Verify WorkerSpec and instance lifecycle.",
+                repo_path=str(tmp_path),
+                base_branch="main",
+                budget_usd=Decimal("10"),
+                max_concurrency=1,
+            )
+        )
+        await session.commit()
+    await manager.recruit(
+        project_id,
+        ApprovedRoster(
+            versions_by_role={"frontend-developer": version_id},
+            tasks_by_role={"frontend-developer": 1},
+            project_max_concurrency=1,
+        ),
+    )
+    assignment = await manager.assign(task_id)
+    assert assignment.agent_instance_id is not None
+    return (
+        engine,
+        session_factory,
+        manager,
+        version_id,
+        project_id,
+        task_id,
+        other_task_id,
+        assignment.agent_instance_id,
+    )
+
+
+@pytest.mark.asyncio
+async def test_worker_spec_and_lifecycle_use_registered_reference_version(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from agentos.infrastructure.storage.postgres.models import (
+        AgentInstanceRow,
+        EventRow,
+    )
+
+    (
+        engine,
+        session_factory,
+        manager,
+        version_id,
+        project_id,
+        task_id,
+        other_task_id,
+        instance_id,
+    ) = await _assigned_reference_specialist(migrated_db_url, tmp_path)
+    try:
+        spec = await manager.worker_spec(instance_id, task_id)
+        with pytest.raises(ValueError, match="not assigned to the requested Task"):
+            await manager.worker_spec(instance_id, other_task_id)
+        await manager.release(instance_id)
+        await manager.retire(instance_id)
+        async with session_factory() as session:
+            instance = await session.get(AgentInstanceRow, instance_id)
+            lifecycle_events = list(
+                (
+                    await session.scalars(
+                        select(EventRow).where(
+                            EventRow.project_id == project_id,
+                            EventRow.type.in_(
+                                {
+                                    "workforce.agent.released",
+                                    "workforce.agent.retired",
+                                }
+                            ),
+                        )
+                    )
+                ).all()
+            )
+    finally:
+        await engine.dispose()
+
+    assert spec.agent_version_id == version_id
+    assert spec.model == "default"
+    assert "## Workflow: implement-ui-task" in spec.system_prompt
+    assert "## Task\nTitle: Implement a button" in spec.system_prompt
+    assert "- Keyboard accessible" in spec.system_prompt
+    assert instance is not None and instance.status == "retired"
+    assert {event.type for event in lifecycle_events} == {
+        "workforce.agent.released",
+        "workforce.agent.retired",
+    }
+    assert all(event.agent_instance_id == instance_id for event in lifecycle_events)
+
+
+@pytest.mark.asyncio
+async def test_release_and_retire_are_idempotent_and_emit_events(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from agentos.infrastructure.storage.postgres.models import EventRow
+
+    (
+        engine,
+        session_factory,
+        manager,
+        _version_id,
+        project_id,
+        _task_id,
+        _other_task_id,
+        instance_id,
+    ) = await _assigned_reference_specialist(migrated_db_url, tmp_path)
+    try:
+        await manager.release(instance_id)
+        await manager.release(instance_id)
+        await manager.retire(instance_id)
+        await manager.retire(instance_id)
+        async with session_factory() as session:
+            events = list(
+                (
+                    await session.scalars(
+                        select(EventRow).where(
+                            EventRow.project_id == project_id,
+                            EventRow.type.in_(
+                                {"workforce.agent.released", "workforce.agent.retired"}
+                            ),
+                        )
+                    )
+                ).all()
+            )
+    finally:
+        await engine.dispose()
+
+    assert [event.type for event in events].count("workforce.agent.released") == 1
+    assert [event.type for event in events].count("workforce.agent.retired") == 1
+
+
+@pytest.mark.asyncio
+async def test_release_and_retire_events_are_persisted(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from agentos.infrastructure.storage.postgres.models import EventRow
+
+    (
+        engine,
+        session_factory,
+        manager,
+        _version_id,
+        project_id,
+        _task_id,
+        _other_task_id,
+        instance_id,
+    ) = await _assigned_reference_specialist(migrated_db_url, tmp_path)
+    try:
+        await manager.release(instance_id)
+        await manager.retire(instance_id)
+        async with session_factory() as session:
+            events = list(
+                (
+                    await session.scalars(
+                        select(EventRow).where(
+                            EventRow.project_id == project_id,
+                            EventRow.agent_instance_id == instance_id,
+                            EventRow.type.in_(
+                                {"workforce.agent.released", "workforce.agent.retired"}
+                            ),
+                        )
+                    )
+                ).all()
+            )
+    finally:
+        await engine.dispose()
+
+    assert len(events) == 2
+    assert {event.type for event in events} == {
+        "workforce.agent.released",
+        "workforce.agent.retired",
+    }

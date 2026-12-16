@@ -14,6 +14,7 @@ from agentos.infrastructure.storage.postgres.models import (
     AgentRow,
     AgentSkillRow,
     AgentVersionRow,
+    EventRow,
 )
 from agentos.pillars.multi_agent_manager.admission import decide_admission
 from agentos.pillars.multi_agent_manager.interface import (
@@ -25,9 +26,11 @@ from agentos.pillars.multi_agent_manager.interface import (
     RosterVersion,
     TaskAssignmentContext,
     VersionSource,
+    WorkerSpecSource,
 )
 
 _RESOURCE_DECLARATIONS = TypeAdapter(dict[str, JsonValue])
+_JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _PROJECT_ASSIGNMENT_LOCK_KEY = 0x4D324D33
 
 
@@ -321,6 +324,102 @@ class AgentRepository:
                     project_id=instance.project_id,
                     agent_instance_id=instance_id,
                 )
+            )
+
+    async def retire(self, instance_id: UUID) -> None:
+        async with self._event_bus.transaction() as transaction:
+            instance = await transaction.session.scalar(
+                select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update()
+            )
+            if instance is None or instance.status == "retired":
+                return
+            instance.status = "retired"
+            await transaction.session.flush()
+            await transaction.record(
+                Event(
+                    type="workforce.agent.retired",
+                    actor="multi_agent_manager",
+                    project_id=instance.project_id,
+                    agent_instance_id=instance_id,
+                )
+            )
+
+    async def worker_spec_source(
+        self, instance_id: UUID, context: TaskAssignmentContext
+    ) -> WorkerSpecSource:
+        async with self._event_bus.transaction() as transaction:
+            result = await transaction.session.execute(
+                select(AgentInstanceRow, AgentVersionRow, AgentRow)
+                .join(AgentVersionRow, AgentVersionRow.id == AgentInstanceRow.agent_version_id)
+                .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
+                .where(
+                    AgentInstanceRow.id == instance_id,
+                    AgentInstanceRow.project_id == context.project_id,
+                    AgentInstanceRow.status == "working",
+                    AgentRow.role == context.role,
+                )
+                .with_for_update(of=AgentInstanceRow)
+            )
+            instance_version_agent = result.one_or_none()
+            if instance_version_agent is None:
+                raise ValueError(
+                    "Specialist instance is not working on the Task's Project and role"
+                )
+            _instance, version, agent = instance_version_agent
+            last_assignment_event = await transaction.session.scalar(
+                select(EventRow)
+                .where(
+                    EventRow.agent_instance_id == instance_id,
+                    EventRow.type.in_(
+                        {
+                            "workforce.agent.assigned",
+                            "workforce.agent.released",
+                            "workforce.agent.retired",
+                        }
+                    ),
+                )
+                .order_by(EventRow.id.desc())
+                .limit(1)
+            )
+            if (
+                last_assignment_event is None
+                or last_assignment_event.type != "workforce.agent.assigned"
+                or last_assignment_event.task_id != context.task_id
+            ):
+                raise ValueError("Specialist instance is not assigned to the requested Task")
+            skill_rows = (
+                await transaction.session.scalars(
+                    select(AgentSkillRow)
+                    .where(AgentSkillRow.agent_version_id == version.id)
+                    .order_by(AgentSkillRow.name)
+                )
+            ).all()
+            definition = AgentDefinition(
+                slug=agent.slug,
+                display_name=agent.display_name,
+                role=agent.role,
+                version=version.version,
+                instructions=version.instructions,
+                definition=_JSON_OBJECT.validate_python(version.definition),
+                permissions=_JSON_OBJECT.validate_python(version.permissions),
+                description=agent.description,
+                skills=tuple(
+                    {
+                        "name": skill.name,
+                        "description": skill.description,
+                        "content": skill.content,
+                        "content_sha256": skill.content_sha256,
+                    }
+                    for skill in skill_rows
+                ),
+            )
+            return WorkerSpecSource(
+                agent_version_id=version.id,
+                definition=definition,
+                source=VersionSource(
+                    source=version.source,
+                    package_installation_id=version.package_installation_id,
+                ),
             )
 
     async def recruit(

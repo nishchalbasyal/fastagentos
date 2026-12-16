@@ -82,6 +82,12 @@ class WorkerSpec(BaseModel, frozen=True):
     default_resources: dict[str, JsonValue]
 
 
+class WorkerSpecSource(BaseModel, frozen=True):
+    agent_version_id: UUID
+    definition: AgentDefinition
+    source: VersionSource
+
+
 class AgentInstanceRef(BaseModel, frozen=True):
     id: UUID
     project_id: UUID

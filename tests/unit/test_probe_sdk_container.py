@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "probe-sdk-container.sh"
@@ -51,3 +52,41 @@ def test_probe_without_docker_fails_clearly_and_cleans_up(tmp_path: Path) -> Non
     assert done.returncode == 1
     assert "Docker is required" in done.stderr
     assert sorted(path.name for path in tmp_path.iterdir()) == ["bin"]
+
+
+def test_proxy_port_file_is_readable_by_the_script_under_set_e(tmp_path: Path) -> None:
+    port_file = tmp_path / "port"
+    env = _base_env(tmp_path)
+    env["ANTHROPIC_API_KEY"] = "synthetic-test-key"
+    env["AGENTOS_PROBE_PROXY_TOKEN"] = "synthetic-proxy-token"
+    proxy = subprocess.Popen(
+        ["python3", str(_SCRIPT.parent / "probe_sdk_proxy.py"), "--port-file", str(port_file)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        for _ in range(100):
+            if port_file.exists() and port_file.stat().st_size > 0:
+                break
+            assert proxy.poll() is None, "the proxy exited before writing its port"
+            time.sleep(0.05)
+        read = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'set -euo pipefail; IFS= read -r port < "$1"; echo "$port"',
+                "_",
+                str(port_file),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    finally:
+        proxy.terminate()
+        proxy.wait(timeout=10)
+
+    assert read.returncode == 0
+    assert read.stdout.strip().isdigit()

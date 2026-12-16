@@ -209,7 +209,7 @@ def main() -> None:
 
     server = _ProbeServer(api_key, proxy_token)
     try:
-        args.port_file.write_text(str(server.server_port), encoding="ascii")
+        args.port_file.write_text(f"{server.server_port}\n", encoding="ascii")
         server.serve_forever()
     finally:
         server.server_close()

@@ -19,6 +19,7 @@ Each ADR records one decision: its context, the decision itself, its consequence
 | [0013](0013-deferred-foreign-keys.md) | Deferred foreign keys across milestones M2.2–M2.4 | Accepted |
 | [0014](0014-model-providers-and-agent-runtimes.md) | Model providers and agent runtimes are separate; officially permitted auth only | Accepted |
 | [0015](0015-provider-neutral-gateway-and-runner-images.md) | Provider-neutral Agent Gateway and one runner image per runtime | Accepted |
+| [0016](0016-capability-based-workforce.md) | Capability-based Workforce, package v1alpha2, optional workflows | Accepted |
 | [0017](0017-claude-code-subscription-mode.md) | Official Claude Code subscription mode, host Pillar Sessions only | Proposed |
 
 ## Template

@@ -185,3 +185,19 @@ Export builds a package from one `agent_versions` row using the allowlist in [AG
 ## 19. Reference example
 
 [`agent_templates/frontend-developer/`](../agent_templates/frontend-developer/manifest.yaml): a complete v1alpha1 package with one skill, one workflow, one benchmark with a fixture, permissions, a changelog, a license and checksums. The benchmark has not been run yet; the runner image and evaluation pipeline arrive in Phase 2.
+
+## 20. Migration note: v1alpha2 (accepted, not yet implemented)
+
+[ADR 0016](decisions/0016-capability-based-workforce.md) accepts `agentos/package/v1alpha2`. Validation and the reference package move to it in milestone M2.5.1. Until then, this document describes v1alpha1, which is what the code accepts.
+
+Changes from v1alpha1:
+
+| Field | v1alpha1 | v1alpha2 |
+|---|---|---|
+| `capabilities` | absent | required list of **Capability** tags from the AgentOS vocabulary. An unknown tag is accepted with a warning. |
+| `compatibility.runtime` | one string, `claude-agent-sdk` | replaced by `compatibility.runtimes`: a list of **Agent runtimes** ([ADR 0014](decisions/0014-model-providers-and-agent-runtimes.md)) |
+| `workflows.default` | required | optional |
+| workflow `applies_to` | absent | optional list of capabilities or task kinds the workflow fits |
+| `role` | the matching key | a human-readable label and grouping key; matching uses capabilities |
+
+Reading v1alpha1 packages: the role is read as the only capability, and `compatibility.runtime` as a one-item `compatibility.runtimes`. Capabilities (what a Specialist can do) never grant tool permissions (what a Session may do). Those stay in `permissions.yaml`.

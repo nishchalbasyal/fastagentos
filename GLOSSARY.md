@@ -50,6 +50,14 @@ An **Agent version** given a seat on one **Project**. It can have its own option
 An **Agent** that does a project's hands-on work in a role, such as Frontend Developer or QA Engineer.
 _Avoid_: worker (in product language)
 
+**Capability**:
+A skill a **Specialist** declares and a **Task** requires, such as react or api-design. It says what the Specialist can do, never what it is allowed to do.
+_Avoid_: skill (a skill is instructions inside an **Agent package**), permission
+
+**Tool permission**:
+An action a **Session** is allowed to perform, such as writing files or running commands. It is granted per Session and never follows from a **Capability**.
+_Avoid_: capability
+
 **Workforce**:
 All the **Specialists** installed and available on the user's computer.
 

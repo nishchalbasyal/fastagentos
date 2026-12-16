@@ -101,6 +101,7 @@ modules = [
     "agentos.pillars.session_manager",
     "agentos.pillars.multi_agent_manager",
     "agentos.pillars.repo_manager",
+    "agentos.pillars.feedback_agent",
 ]
 ignore_imports = ["agentos.pillars.** -> agentos.pillars.*.interface"]
 unmatched_ignore_imports_alerting = "none"

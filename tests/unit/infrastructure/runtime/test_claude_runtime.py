@@ -103,10 +103,10 @@ def _mock_query(
 
     async def query(*, prompt: str, options: _Options) -> AsyncIterator[object]:
         calls.append(options)
-        if error is not None:
-            raise error
         for message in messages or []:
             yield message
+        if error is not None:
+            raise error
 
     monkeypatch.setattr(claude_runtime, "query", query)
     return calls
@@ -210,13 +210,23 @@ async def test_sessions_get_distinct_config_dirs(
 
 
 @pytest.mark.parametrize(
-    ("error", "subtype", "expected_status", "expected_error_kind"),
+    ("messages", "error", "expected_status", "expected_error_kind"),
     [
-        (None, "error_max_budget_usd", "budget_exhausted", None),
-        (None, "error_max_turns", "max_turns", None),
         (
-            FakeProviderError("provider unavailable"),
+            [_result(subtype="error_max_budget_usd", is_error=True)],
             None,
+            "budget_exhausted",
+            None,
+        ),
+        (
+            [_result(subtype="error_max_turns", is_error=True)],
+            None,
+            "max_turns",
+            None,
+        ),
+        (
+            None,
+            FakeProviderError("provider unavailable"),
             "failed",
             "FakeProviderError",
         ),
@@ -225,20 +235,15 @@ async def test_sessions_get_distinct_config_dirs(
 async def test_sdk_outcomes_are_explicit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    messages: list[object] | None,
     error: Exception | None,
-    subtype: str | None,
     expected_status: str,
     expected_error_kind: str | None,
 ) -> None:
     sessions_root = tmp_path / "sessions"
-    if error is not None:
+    if isinstance(error, FakeProviderError):
         monkeypatch.setattr(claude_runtime, "ClaudeSDKError", FakeProviderError)
-        _mock_query(monkeypatch, error=error)
-    else:
-        _mock_query(
-            monkeypatch,
-            [_result(subtype=subtype or "success", is_error=True)],
-        )
+    _mock_query(monkeypatch, messages=messages, error=error)
 
     result = (await _collect(ClaudeRuntime(sessions_root), _request(sessions_root)))[-1]
 

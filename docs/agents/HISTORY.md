@@ -77,3 +77,7 @@
 
 - Owner probe PASSED: stream_chunks=22, latency_ms=2108, stream_gap_ms=965.719. Two probe bugs fixed before it (5d68c7b newline, 7beaa69 closed stdin + measurement guard). #8 closed.
 - `m2.2-session-manager` = 1515396 (pushed). Staged #30 merge on `agent-docs` = merge of it (412 passed, verify-foundation passed); owner fast-forwards `main`, then #30 closes.
+
+## 2026-12-16: #30 closed; M2.2 on main
+
+- Owner fast-forwarded `main` to 96ba03c. On it: check.sh 412 passed, 1 skipped; verify-foundation passed. #30 closed. `origin/main` still 1338ea6 (owner pushes).

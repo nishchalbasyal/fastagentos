@@ -1,0 +1,71 @@
+"""What a Session sends to an AI model and what streams back (AgentOS types only, no SDK types)."""
+
+from decimal import Decimal
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, JsonValue
+
+type RuntimeStatus = Literal["completed", "failed", "budget_exhausted", "max_turns"]
+"""How a model run ended. `budget_exhausted` is "Cost limit reached" in product text."""
+
+
+class RuntimeRequest(BaseModel, frozen=True):
+    """One model run: the prompt, its limits and the folders it may use.
+
+    `max_budget_usd` is the Session's Cost limit, stored as `sessions.budget_usd`.
+    """
+
+    prompt: str
+    system_prompt: str
+    model: str = Field(min_length=1)
+    output_schema: dict[str, JsonValue] | None = None
+    max_turns: int = Field(gt=0)
+    max_budget_usd: Decimal = Field(gt=0)
+    config_dir: Path
+    cwd: Path
+    resume_sdk_session_id: str | None = None
+
+
+class TextDelta(BaseModel, frozen=True):
+    """A piece of the model's text, in the order it arrived."""
+
+    kind: Literal["text_delta"] = "text_delta"
+    text: str
+
+
+class UsageUpdate(BaseModel, frozen=True):
+    """Spending so far in this run. Every value is cumulative, not an increment."""
+
+    kind: Literal["usage"] = "usage"
+    cost_usd: Decimal = Field(ge=0)
+    turns: int = Field(ge=0)
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    cache_read_tokens: int = Field(default=0, ge=0)
+    cache_write_tokens: int = Field(default=0, ge=0)
+
+
+class RuntimeResult(BaseModel, frozen=True):
+    """The one final event of a run, with cumulative cost, turns and token counts.
+
+    `cost_usd` is what the run spent, stored as `sessions.spent_usd`. `error_kind` is an
+    exception class name or a fixed code, never an error message.
+    """
+
+    kind: Literal["result"] = "result"
+    status: RuntimeStatus
+    final_text: str | None = None
+    structured_output: dict[str, JsonValue] | None = None
+    cost_usd: Decimal = Field(default=Decimal(0), ge=0)
+    turns: int = Field(default=0, ge=0)
+    sdk_session_id: str | None = None
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    cache_read_tokens: int = Field(default=0, ge=0)
+    cache_write_tokens: int = Field(default=0, ge=0)
+    error_kind: str | None = None
+
+
+type RuntimeEvent = Annotated[TextDelta | UsageUpdate | RuntimeResult, Field(discriminator="kind")]
+"""What a run streams: text pieces and usage updates, then exactly one `RuntimeResult`."""

@@ -361,3 +361,101 @@ Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `t
 ## 11. Next milestone
 
 **M2.2 Session Manager, M2.3 MultiAgent Manager and M2.4 Repo Manager**, the first three pillars, built in parallel. Each milestone has its own branch and worktree, keeps to its own files and migration number, and appends only its own `## M2.x` section to this document. Scope of each: [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md); the M2.2 starting point is in [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m22-session-manager-starting-point). The three plans are drafted and reviewed and are being revised; each is committed to `docs/superpowers/plans/` on its own branch. M2.1 is complete: see §10.4 to §10.6 and §10.9 for the acceptance results.
+
+## M2.2 Session Manager
+
+**Status (2026-12-16):** code complete and the owner's real call passed, on branch `m2.2-session-manager` (merge commit 3d3cc19, then the whole-branch review fixes), not yet merged into `main` and not pushed. Built from the [M2.2 plan](superpowers/plans/2026-12-16-m2.2-session-manager.md): Claude did Tasks 1–3 (#1–#3), Codex Tasks 5a and 5b (#5, #6, branch `m2.2-lifecycle`), Copilot Tasks 4 and 7 (#4, #8, branch `m2.2-claude-adapter`). Claude reviewed each worker branch, including deliberately breaking each fix to confirm a test fails, and merged both.
+
+### Scope done
+
+- **Redaction first (D1).** Event redaction covers the M2.1 review gaps (hyphenated and camelCase keys, `sk-ant-` inside text, credentials in URLs) plus `secret_key`, `access_key`, `passphrase`, `pwd`, `credential`, `bearer`, `jwt`, secrets assigned inside prose and bare Bearer credentials. It landed before any API key could reach the process.
+- **Schema.** Migration `0002` adds `sessions` and `checkpoints`. Cross-milestone references are nullable columns with no foreign key ([ADR 0013](decisions/0013-deferred-foreign-keys.md)).
+- **Model interface.** `AgentRuntime`, its request, event and result types, and the scripted `FakeRuntime` (including `Hang()` for interrupt tests).
+- **Claude adapter.** `ClaudeRuntime` is the only module that imports `claude-agent-sdk` (pinned `0.2.195`; an import contract enforces it). Host Sessions run with no tools, no setting sources, no MCP servers (`strict_mcp_config=True`), auto-memory disabled, a per-Session `CLAUDE_CONFIG_DIR`, and an empty working folder `<root>/sessions/<session_id>` (mode 0700, symlinks refused). The adapter and the Session Manager take the same `<root>`. The credential comes only from the process environment. Resuming an earlier SDK session is refused until M2.10.
+- **Session Manager.** `start`, `wait`, `interrupt`, `checkpoint`, `suspend`, `recover_interrupted` and a read-only `session_view`:
+  - Completed, failed, timed out, Cost limit reached (`budget_exhausted`) and too many turns (`failed`, reason `max_turns`) are distinct outcomes.
+  - One run per Session; `wait()` is repeatable and never runs the model again.
+  - Exactly one recorded outcome per Session, through a row-locked writer.
+  - Terminal events carry exactly the Session id, role, status, reason, checkpoint id, cost and turns.
+  - Checkpoints get increasing, unique sequence numbers, and ask the Repo Manager snapshot port when the Session has a worktree.
+  - A Session moves from `starting` to `active` when its run begins; `session.started` and `session.checkpointed` carry the Session id and role.
+  - Suspend checkpoints first.
+  - Recovery marks stale `starting`/`active` Sessions as interrupted and skips the ones this manager is still running.
+- **Owner-only checks.** An opt-in real-call test, and an opt-in SDK-in-container probe whose local proxy holds the key and forwards only `POST /v1/messages` and `/v1/messages/count_tokens`.
+
+### Commands and results
+
+Run on 2026-12-16 after the whole-branch review fixes (Docker 29.9.3, Darwin arm64), with a separate test stack (`AGENTOS_TEST_COMPOSE_PROJECT`, `AGENTOS_TEST_DB_PORT`, `AGENTOS_VERIFY_COMPOSE_PROJECT`, `AGENTOS_VERIFY_DB_PORT` exported):
+
+| Command | Result |
+|---|---|
+| `bash scripts/check.sh` | exit 0. ruff and ruff format clean, mypy clean, import contracts 3 kept, doc links OK, pytest **410 passed, 1 skipped** (the opt-in real call) |
+| `bash scripts/verify-foundation.sh` | `ALL CHECKS PASSED` |
+
+### Owner's real call (#4, plan Task 4 Step 6)
+
+**Passed** (owner, 2026-12-16, own terminal, key exported only for that run):
+`AGENTOS_RUN_REAL_MODEL_TESTS=1 AGENTOS_TEST_MODEL=claude-opus-5-5 uv run pytest tests/integration/test_claude_runtime.py -v -s`
+
+| Result | Cost | Latency | Model | SDK |
+|---|---|---|---|---|
+| PASSED (structured output returned and checked) | `cost_usd=0.005953` | `latency_ms=7510` | `claude-opus-5-5` | `claude-agent-sdk` 0.2.195 |
+
+The test's Cost limit is $0.10 with 3 turns. The cost is recorded, not asserted under the limit, because the SDK can overshoot.
+
+### SDK-in-container probe (#8, plan Task 7)
+
+**Not run yet.** It may complete after the merge. Command (owner only): `AGENTOS_PROBE_SDK_CONTAINER=1 bash scripts/probe-sdk-container.sh`.
+
+To record: pass or fail, `stream_chunks`, `latency_ms` and `stream_gap_ms`. A gap near 0 ms means the stream was buffered rather than streamed.
+
+### SDK pin re-check
+
+PyPI checked on 2026-12-16: `claude-agent-sdk` 0.2.195 (uploaded 2026-12-15) is the latest release. It adds these packages to `uv.lock`: attrs 26.1.0, cffi 2.1.1, cryptography 51.0.1, httpcore2 2.18.1, httpx2 2.18.1, httpx2-jsfetch 1.0, jsonschema 4.26.0, jsonschema-specifications 2025.9.1, mcp 2.3.0, mcp-types 2.3.0, pycparser 3.12, pyjwt 2.15.1, python-multipart 0.0.34, pywin32 312 (Windows only), referencing 0.37.0, rpds-py 2026.9.1, sniffio 1.3.1, sse-starlette 4.0.1 and truststore 0.10.5.
+
+### Whole-branch review (plan Task 6 Step 4)
+
+Two fresh reviewers checked the branch against `main`: one against the coding standards, one against the plan, the spec and issues #1–#8. All of the plan's checks passed:
+- the redaction commits come before the first commit that adds the SDK;
+- scope stayed M2.2;
+- contract amendments A1–A16 hold;
+- no `test_migrations.py` or `conftest.py` was edited;
+- the claims in this section match the code and the outputs above.
+
+Fixed, each with a failing test first:
+- a Session never became `active`;
+- `session.started` and `session.checkpointed` lacked `session_id` and `role`;
+- the terminal event sent `turns` as a string;
+- `resume_sdk_session_id` was silently ignored;
+- the real-call test imported the undeclared `jsonschema`;
+- the probe's gate and missing-Docker paths had no tests;
+- the package root re-exported the implementation (contract A13);
+- the probe proxy's imports were unsorted.
+
+Recorded in the plan instead: the switch from unit to integration tests for the Session Manager, and the owner's change of executor.
+
+### Deviation from SECURITY.md §5
+
+**M2.2 host Sessions use the API key directly in the AgentOS process, with no Agent Gateway until M2.7** ([SECURITY.md §5](SECURITY.md#5-credentials-management)). The key is read from the process environment, and the SDK passes it to the Claude CLI subprocess it starts.
+
+### Deferred foreign keys (ADR 0013)
+
+`sessions.agent_instance_id` and `sessions.workspace_id` get their links in revision `0005` at the M2.2–M2.4 integration. `sessions.task_id` gets its link in M2.6, `sessions.grant_id` in M2.7 and `sessions.allocation_id` in M2.8. Until then each is a nullable `uuid` with no foreign key.
+
+### Known limits
+
+- **The CLI inherits the whole AgentOS environment** (security review finding A2). The SDK can override inherited variables but not remove them. With no tools, the model cannot read them, but an inherited `ANTHROPIC_BASE_URL` or proxy variable decides where the key is sent. **Required before M2.7:** an allowlisted environment.
+- **Usage is written only at the terminal outcome** (cost, turns, tokens). A crash loses the in-flight figures, and stale recovery records cost 0.
+- **Checkpoints store no SDK session id yet.** The id is known only from the run's result.
+- **Checkpoint content is a placeholder.** `transcript_ref` is always `transcript.jsonl`, which nothing writes in the Session folder yet, and `progress` is fixed text, until Sessions report real progress.
+- **No startup recovery or resume.** Nothing calls recovery at startup, and resuming from a checkpoint is M2.10.
+- **Run state stays in memory.** The Session Manager keeps each Session's run task and state in memory for its own lifetime.
+- **One permissions case is untested.** Resetting a pre-existing `sessions` folder to 0700 has no test of its own; a newly created folder is 0700 and is tested.
+- **The probe is loosely sandboxed.** Its container installs the SDK with `pip` at run time (no hashes), with default privileges and full network (security review finding P3). This is acceptable for a one-off probe the owner runs.
+- **Refactors deferred until after the demo.** These review suggestions change no behaviour, so they wait until after the 2026-12-18 demo:
+  - one shared usage type;
+  - helpers for the latest checkpoint, the Session folder layout and the adapter's result;
+  - a single status map;
+  - renaming the implementation class;
+  - removing the probe proxy's extra HTTP method handlers;
+  - reading the SDK version in the probe from `pyproject.toml`.

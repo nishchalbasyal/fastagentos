@@ -5,11 +5,13 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    CHAR,
     BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     MetaData,
     Numeric,
     SmallInteger,
@@ -109,4 +111,103 @@ class UserSettingRow(Base):
     value: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+# --- M2.2 Session Manager ---
+# References to tables a later milestone owns (tasks, agent_instances, workspaces,
+# execution_grants, resource_allocations) are plain nullable uuids until that milestone
+# adds the foreign key: docs/decisions/0013-deferred-foreign-keys.md.
+
+
+class SessionRow(Base):
+    __tablename__ = "sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('master', 'feedback_review', 'feedback_check', 'worker')", name="role"
+        ),
+        CheckConstraint(
+            "status IN ('starting', 'active', 'interrupted', 'completed', 'failed', "
+            "'timed_out', 'budget_exhausted', 'abandoned')",
+            name="status",
+        ),
+        CheckConstraint(
+            "role <> 'worker' OR agent_instance_id IS NOT NULL",
+            name="worker_has_agent_instance",
+        ),
+        Index(
+            "ix_sessions_status",
+            "status",
+            postgresql_where=text("status IN ('starting', 'active', 'interrupted')"),
+        ),
+        Index("ix_sessions_task_id_created_at", "task_id", "created_at"),
+        Index("ix_sessions_project_id_created_at", "project_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    task_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    agent_instance_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    sdk_session_id: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    max_turns: Mapped[int] = mapped_column(Integer, nullable=False)
+    budget_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    spent_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, server_default=text("0")
+    )
+    turns: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0")
+    )
+    cache_write_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0")
+    )
+    grant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    allocation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    recovery_count: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("0")
+    )
+    # A fixed reason code plus an exception class name; never an error message (no secrets).
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    structured_output: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class CheckpointRow(Base):
+    __tablename__ = "checkpoints"
+    __table_args__ = (
+        CheckConstraint(
+            "reason IN ('pre_compact', 'progress', 'interval', 'suspend', 'completion', 'manual')",
+            name="reason",
+        ),
+        UniqueConstraint("session_id", "seq", name="uq_checkpoints_session_id_seq"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    sdk_session_id: Mapped[str | None] = mapped_column(Text)
+    # Relative to the Session's own directory.
+    transcript_ref: Mapped[str | None] = mapped_column(Text)
+    snapshot_commit: Mapped[str | None] = mapped_column(CHAR(40))
+    # {steps_done[], next_step, notes}: fixed codes and class names only, never secrets.
+    progress: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    turns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )

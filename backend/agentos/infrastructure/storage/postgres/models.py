@@ -5,6 +5,8 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    ARRAY,
+    CHAR,
     BigInteger,
     CheckConstraint,
     DateTime,
@@ -110,3 +112,66 @@ class UserSettingRow(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+# --- M2.4 Repo Manager ---
+class RepositoryRow(Base):
+    __tablename__ = "repositories"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('inspected', 'prepared', 'delivered', 'archived')",
+            name="status",
+        ),
+        UniqueConstraint("project_id", name="uq_repositories_project_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    base_branch: Mapped[str] = mapped_column(Text, nullable=False)
+    base_commit: Mapped[str] = mapped_column(CHAR(40), nullable=False)
+    integration_branch: Mapped[str | None] = mapped_column(Text)
+    inspection: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class WorkspaceRow(Base):
+    __tablename__ = "workspaces"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active', 'integrated', 'conflicted', 'removed')",
+            name="status",
+        ),
+        UniqueConstraint("path", name="uq_workspaces_path"),
+        Index(
+            "ix_workspaces_repository_id_active",
+            "repository_id",
+            postgresql_where=text("status = 'active'"),
+        ),
+        Index("ix_workspaces_task_id", "task_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False
+    )
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    branch: Mapped[str] = mapped_column(Text, nullable=False)
+    base_commit: Mapped[str] = mapped_column(CHAR(40), nullable=False)
+    head_commit: Mapped[str | None] = mapped_column(CHAR(40))
+    write_paths: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    integrated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

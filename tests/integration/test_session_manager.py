@@ -605,6 +605,45 @@ async def test_recover_interrupted_marks_stale_host_sessions(
     assert {event.session_id for event in events} == {stale_starting, stale_active}
 
 
+async def test_recover_interrupted_skips_sessions_this_manager_is_running(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = FakeRuntime([Hang()])
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+    handle = await manager.start(make_spec(project_id))
+    await runtime.hanging.wait()
+
+    outcomes = await manager.recover_interrupted()
+
+    assert outcomes == []
+    async with session_factory() as session:
+        row = await session.get(SessionRow, handle.session_id)
+        interrupted_count = await session.scalar(
+            select(func.count())
+            .select_from(EventRow)
+            .where(
+                EventRow.session_id == handle.session_id,
+                EventRow.type == "session.interrupted",
+            )
+        )
+    assert row is not None
+    assert row.status in {"starting", "active"}
+    assert interrupted_count == 0
+
+    await manager.interrupt(handle.session_id, "test_cleanup")
+    async with session_factory() as session:
+        interrupted_count = await session.scalar(
+            select(func.count())
+            .select_from(EventRow)
+            .where(
+                EventRow.session_id == handle.session_id,
+                EventRow.type == "session.interrupted",
+            )
+        )
+    assert interrupted_count == 1
+
+
 async def test_second_wait_returns_same_result_without_rerun(
     session_factory: SessionFactory, bus: EventBus, tmp_path: Path
 ) -> None:

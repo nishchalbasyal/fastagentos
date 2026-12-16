@@ -228,6 +228,9 @@ class SessionManager:
         outcomes: list[RecoveryOutcome] = []
         async with self._event_bus.transaction() as tx:
             for session_id in session_ids:
+                task = self._tasks.get(session_id)
+                if task is not None and not task.done():
+                    continue
                 requested = SessionResult(
                     status="interrupted",
                     cost_usd=Decimal(0),

@@ -16,6 +16,7 @@ Each ADR records one decision: its context, the decision itself, its consequence
 | [0010](0010-container-isolated-execution-plane.md) | Container-isolated execution plane with a credential-injecting Agent Gateway | Accepted |
 | [0011](0011-resource-and-device-manager.md) | Resource & Device Manager as shared infrastructure with admission control | Accepted |
 | [0012](0012-python-tooling-and-ids.md) | Python tooling, UUIDv7 identifiers and the append-only event log | Accepted |
+| [0013](0013-deferred-foreign-keys.md) | Deferred foreign keys across milestones M2.2–M2.4 | Accepted |
 
 ## Template
 

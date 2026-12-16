@@ -38,6 +38,15 @@ class EvaluationRequest(BaseModel, frozen=True):
     checks: tuple[CheckRequest, ...] = ()
     attempt: int = Field(ge=1)
 
+    @model_validator(mode="after")
+    def _distinct_criteria_and_checks(self) -> Self:
+        if len(set(self.acceptance_criteria)) != len(self.acceptance_criteria):
+            raise ValueError("acceptance criteria must be distinct")
+        names = [check.name for check in self.checks]
+        if len(set(names)) != len(names):
+            raise ValueError("check names must be distinct")
+        return self
+
 
 class Finding(BaseModel, frozen=True):
     """One piece of evidence behind a verdict."""

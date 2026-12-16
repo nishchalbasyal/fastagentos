@@ -65,3 +65,8 @@ def test_package_root_exports_only_the_interface() -> None:
     assert package.__all__
     for name in package.__all__:
         assert getattr(package, name) is getattr(interface, name)
+
+
+def test_request_refuses_repeated_criteria() -> None:
+    with pytest.raises(ValidationError):
+        request(acceptance_criteria=("works", "works"))

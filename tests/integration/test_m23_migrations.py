@@ -75,11 +75,11 @@ def test_upgrade_creates_m23_tables(fresh_db_url: str) -> None:
     } <= _tables(fresh_db_url)
 
 
-def test_m23_migration_ancestry_is_0001() -> None:
+def test_m23_migration_follows_m22() -> None:
     script_directory = ScriptDirectory.from_config(_config("postgresql://unused"))
     revision = script_directory.get_revision("0003")
     assert revision is not None
-    assert revision.down_revision == "0001"
+    assert revision.down_revision == "0002"
 
 
 def test_schema_has_documented_indexes_checks_and_foreign_keys(fresh_db_url: str) -> None:

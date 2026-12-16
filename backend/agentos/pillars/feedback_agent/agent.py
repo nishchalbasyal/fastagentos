@@ -15,6 +15,7 @@ from agentos.pillars.feedback_agent.checks import run_checks
 from agentos.pillars.feedback_agent.diff_checks import analyse_diff
 from agentos.pillars.feedback_agent.interface import (
     CheckResult,
+    EvaluationConflictError,
     EvaluationRequest,
     EvaluationResult,
     Finding,
@@ -110,6 +111,22 @@ class FeedbackAgentService:
 
     async def evaluate(self, req: EvaluationRequest) -> EvaluationResult:
         evaluation_id = new_id()
+        stored = await self.store.find(req.task_id, req.attempt)
+        if stored is not None:
+            if stored.evaluated_commit != req.evaluated_commit:
+                raise EvaluationConflictError(
+                    f"Task {req.task_id} attempt {req.attempt} was evaluated at another commit."
+                )
+            if stored.verdict != "error":
+                return EvaluationResult(
+                    evaluation_id=stored.evaluation_id,
+                    verdict=stored.verdict,
+                    flags=stored.flags,
+                    findings=stored.findings,
+                    check_results=stored.check_results,
+                )
+            # An evaluator break never uses up the attempt: evaluate again, replacing the row.
+            evaluation_id = stored.evaluation_id
         async with self.bus.transaction() as transaction:
             await transaction.record(
                 Event(

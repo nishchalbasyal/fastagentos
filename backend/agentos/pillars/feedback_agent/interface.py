@@ -18,6 +18,10 @@ FeedbackTarget = Literal["task", "evaluation", "session", "agent_version"]
 type EvaluationId = uuid.UUID
 
 
+class EvaluationConflictError(Exception):
+    """The same Task attempt was already evaluated at a different commit."""
+
+
 class CheckRequest(BaseModel, frozen=True):
     """A check command the caller asks the Feedback Agent to run."""
 

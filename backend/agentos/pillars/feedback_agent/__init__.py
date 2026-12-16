@@ -3,6 +3,7 @@
 from agentos.pillars.feedback_agent.interface import (
     CheckRequest,
     CheckResult,
+    EvaluationConflictError,
     EvaluationId,
     EvaluationRequest,
     EvaluationResult,
@@ -18,6 +19,7 @@ from agentos.pillars.feedback_agent.interface import (
 __all__ = [
     "CheckRequest",
     "CheckResult",
+    "EvaluationConflictError",
     "EvaluationId",
     "EvaluationRequest",
     "EvaluationResult",

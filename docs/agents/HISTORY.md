@@ -72,3 +72,8 @@
 
 - Owner ran the opt-in real call: PASSED, cost_usd=0.005953, latency_ms=7510 (claude-opus-5-5, SDK 0.2.195). Recorded in `docs/IMPLEMENTATION_STATUS.md` on `m2.2-session-manager` (678e086, not pushed).
 - #4 and #7 closed with verification comments. M2.2 demo minimum reached. Open: #8 probe (owner, may follow the merge) and #30 merge into `main` (owner approval).
+
+## 2026-12-16: #8 probe passed; M2.2 complete
+
+- Owner probe PASSED: stream_chunks=22, latency_ms=2108, stream_gap_ms=965.719. Two probe bugs fixed before it (5d68c7b newline, 7beaa69 closed stdin + measurement guard). #8 closed.
+- `m2.2-session-manager` = 1515396 (pushed). Staged #30 merge on `agent-docs` = merge of it (412 passed, verify-foundation passed); owner fast-forwards `main`, then #30 closes.

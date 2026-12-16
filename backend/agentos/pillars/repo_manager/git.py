@@ -1,0 +1,122 @@
+"""Hardened subprocess boundary for all Repo Manager Git operations."""
+
+import os
+import re
+import subprocess
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from agentos.core.errors import AgentOSError
+
+_ENVIRONMENT_KEYS = frozenset({"PATH", "HOME"})
+_REFNAME_PATTERN = re.compile(r"^[^/\x00-\x20\x7f][^\x00-\x20\x7f]*$")
+_DISABLED_CONFIG = (
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "commit.gpgSign=false",
+    "tag.gpgSign=false",
+    "core.pager=cat",
+    "protocol.allow=never",
+    "user.name=AgentOS",
+    "user.email=agentos@localhost",
+)
+
+
+class GitError(AgentOSError):
+    """A Git command failed or exceeded its time limit."""
+
+
+class GitRunner:
+    """Run Git with a clean environment and repository-controlled features disabled."""
+
+    def __init__(self, timeout: float = 30) -> None:
+        self._timeout = timeout
+
+    def run(
+        self,
+        repo_path: Path | None,
+        args: Sequence[str],
+        *,
+        environment: Mapping[str, str] | None = None,
+    ) -> bytes:
+        if not args:
+            raise ValueError("A Git subcommand is required.")
+
+        env = {key: value for key, value in os.environ.items() if key in _ENVIRONMENT_KEYS}
+        if environment is not None:
+            env.update(
+                (key, value) for key, value in environment.items() if key in _ENVIRONMENT_KEYS
+            )
+        env.update(
+            {
+                "LANG": "C",
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_PAGER": "cat",
+                "GIT_EDITOR": "true",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_LITERAL_PATHSPECS": "1",
+            }
+        )
+
+        command = ["git"]
+        for setting in _DISABLED_CONFIG:
+            command.extend(("-c", setting))
+        if repo_path is not None:
+            command.extend(("-C", str(repo_path)))
+        subcommand = args[0]
+        command.extend(args)
+        if subcommand in {"diff", "show", "log"}:
+            command[command.index(subcommand) + 1 : command.index(subcommand) + 1] = [
+                "--no-ext-diff",
+                "--no-textconv",
+            ]
+
+        try:
+            result = subprocess.run(
+                command,
+                check=False,
+                capture_output=True,
+                cwd=None if repo_path is None else repo_path,
+                env=env,
+                shell=False,
+                timeout=self._timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise GitError(f"Git command timed out after {self._timeout} seconds.") from exc
+        if result.returncode != 0:
+            stderr = os.fsdecode(result.stderr).strip()
+            raise GitError(f"Git command failed ({result.returncode}): {stderr}")
+        return result.stdout
+
+    def diff_paths(self, repo_path: Path) -> list[str]:
+        output = self.run(repo_path, ["diff", "--name-only", "-z", "HEAD", "--"])
+        return [os.fsdecode(path) for path in output.split(b"\0") if path]
+
+
+def validate_base_branch_name(branch: str, runner: GitRunner | None = None) -> str:
+    if not branch or branch.startswith("-") or _REFNAME_PATTERN.fullmatch(branch) is None:
+        raise ValueError("Invalid base branch name.")
+    git = GitRunner() if runner is None else runner
+    try:
+        git.run(None, ["check-ref-format", "--branch", branch])
+    except GitError as exc:
+        raise ValueError(f"Invalid base branch name: {branch}") from exc
+    return branch
+
+
+def validate_write_paths(paths: Sequence[str]) -> list[str]:
+    validated: list[str] = []
+    for path in paths:
+        if (
+            not path
+            or path == "."
+            or path.startswith("/")
+            or path.startswith(":")
+            or "\x00" in path
+            or "\\" in path
+            or any(part in {".", ".."} for part in path.split("/"))
+            or any(character in path for character in "*?[]")
+        ):
+            raise ValueError(f"Invalid write path: {path!r}")
+        validated.append(path)
+    return validated

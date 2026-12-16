@@ -12,7 +12,7 @@ Claude (as controller) writes every new prompt here, in `codex/` or `copilot/`, 
 | `codex/codex-5-6-fix-round-1.md` | Codex, `agentos-m2.2-lifecycle` | #5, #6 | Done in d8d5794; accepted. #5 and #6 closed. |
 | `copilot/copilot-4-8-fix-round-1.md` | Copilot, `agentos-m2.2-adapter` | #4, #8 | Done in 514df6f, 5eaf5f1; accepted. Real call and probe passed; #4, #8 closed. |
 | `copilot/copilot-21-fix-commit-m2.4-plan.md` | Copilot, new chat; commits in `agentos-m2.4` | #21 | Done in 9fd127d; accepted. #21 closed. |
-| `codex/codex-9-fix-commit-m2.3-plan.md` | Codex, new chat; commits in `agentos-m2.3` | #9 | **Ready to send.** Apply corrections A–H and commit the M2.3 plan. |
+| `codex/codex-9-fix-commit-m2.3-plan.md` | Codex, new chat; commits in `agentos-m2.3` | #9 | Done in 5b18648; accepted. #9 closed. |
 | `codex/codex-9-revise-m2.3-plan.md` | Codex, in `AI System` | #9 | Done on 2026-12-16 (fixes 1–20 applied to the draft); reviewed, corrections in the prompt above. |
 
 ## Later
@@ -21,7 +21,7 @@ Send only after Claude confirms the milestone's plan is committed on its branch:
 
 | Prompt | Worker / where it works | Issues |
 |---|---|---|
-| `codex/codex-m2.3-implement.LATER.md` | Codex, `agentos-m2.3` | #10–#20 |
+| `codex/codex-m2.3-implement.LATER.md` | Codex, `agentos-m2.3` | #10–#20 (**ready now**: the M2.3 plan is committed, 5b18648) |
 | `copilot/copilot-m2.4-implement.LATER.md` | Copilot, `agentos-m2.4` | #22–#29 (**ready now**: the M2.4 plan is committed, 9fd127d) |
 
 ## Old prompts

@@ -23,6 +23,13 @@ _SECRET_KEYS: Final = frozenset(
         "access_token",
         "refresh_token",
         "client_secret",
+        "secret_key",
+        "access_key",
+        "passphrase",
+        "pwd",
+        "credential",
+        "bearer",
+        "jwt",
     }
 )
 _SECRET_SUFFIXES: Final = (
@@ -32,6 +39,12 @@ _SECRET_SUFFIXES: Final = (
     "_api_key",
     "_cookie",
     "_authorization",
+    "_secret_key",
+    "_access_key",
+    "_private_key",
+    "_passphrase",
+    "_credential",
+    "_credentials",
 )
 # Anthropic keys start with this; a string holding it anywhere is redacted whole.
 _SECRET_VALUE_MARKER: Final = "sk-ant-"

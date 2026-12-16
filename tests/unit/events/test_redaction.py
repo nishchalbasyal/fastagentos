@@ -62,6 +62,30 @@ def test_redacts_hyphenated_and_camel_case_secret_keys() -> None:
     }
 
 
+def test_redacts_other_common_secret_key_names() -> None:
+    secret_keys = [
+        "secret_key",
+        "secretKey",
+        "accessKey",
+        "AWS_SECRET_ACCESS_KEY",
+        "clientSecretKey",
+        "passphrase",
+        "ssh_passphrase",
+        "pwd",
+        "credential",
+        "aws_credentials",
+        "bearer",
+        "jwt",
+    ]
+    p: dict[str, JsonValue] = {key: "value" for key in secret_keys}
+    p |= {"primary_key": "id", "sort_key": "name", "credential_count": 2}
+    assert redact(p) == {key: "[REDACTED]" for key in secret_keys} | {
+        "primary_key": "id",
+        "sort_key": "name",
+        "credential_count": 2,
+    }
+
+
 def test_redacts_sdk_secret_marker_anywhere_in_string() -> None:
     p: dict[str, JsonValue] = {
         "note": "prefix sk-ant-secret-value suffix",

@@ -18,7 +18,7 @@ This is the map. Detail lives in the following documents. This file links to the
 ## 1. Architectural principles
 
 1. **Modular monolith.** One backend process on the host, strict module boundaries, and no microservices ([ADR 0001](decisions/0001-modular-monolith.md)).
-2. **Two planes.** The *control plane* (trusted, on the host) coordinates and authorises. The *execution plane* (untrusted, in containers) does the agent work ([ADR 0010](decisions/0010-container-isolated-execution-plane.md)).
+2. **Two planes.** The *control plane* (trusted, on the host) coordinates and authorises. The *execution plane* (untrusted, in containers) does the agent work ([ADR 0015](decisions/0015-provider-neutral-gateway-and-runner-images.md)).
 3. **Five pillars.**
    - Master Agent, Session Manager, Feedback Agent, MultiAgent Manager and Repo Manager are the core subsystems ([ADR 0009](decisions/0009-five-core-pillars.md)).
    - Specialist agents are workers, defined as **data** (agent versions), not code.

@@ -1,7 +1,7 @@
 # AgentOS — Isolation Architecture
 
 - **Status:** designed in Phase 1 (2026-12-14). **Not implemented.** The only things that exist are the platform probe `scripts/probe-isolation.sh` and its results (§13). Everything else here is the Phase 2 target.
-- **Decision record:** [ADR 0010](decisions/0010-container-isolated-execution-plane.md).
+- **Decision record:** [ADR 0015](decisions/0015-provider-neutral-gateway-and-runner-images.md), which supersedes [ADR 0010](decisions/0010-container-isolated-execution-plane.md): provider-tagged gateway routes and one runner image per Agent runtime; the boundary itself is unchanged.
 - **Related:** [RESOURCE_AND_DEVICE_MANAGEMENT.md](RESOURCE_AND_DEVICE_MANAGEMENT.md) covers capacity, device permissions and admission. [SECURITY.md](SECURITY.md) covers the overall threat model.
 
 ## 1. Purpose and principles

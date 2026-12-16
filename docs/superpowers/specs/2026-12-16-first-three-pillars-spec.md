@@ -85,7 +85,7 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 48. As the Master Agent, I want to know which Tasks changed the same files, so that I can order or re-plan conflicting work.
 49. As the Master Agent, I want a finished Task merged into the integration branch, and a conflict reported with the integration branch left unchanged, so that one bad merge never corrupts the Project.
 50. As the user, I want final delivery into my own branch to happen only after my approval, so that nothing reaches my code without my yes.
-51. As the user, I want delivery to refuse when my own checkout has uncommitted changes or is on another branch, to change nothing and ask me when my base branch has moved, and only ever to move my branch forward, so that delivery never touches files I am working on.
+51. As the user, I want **Delivery** to check my own checkout first and refuse if it has uncommitted changes or untracked files or is on another branch, to detect conflicts before changing anything, to stop and ask me whenever it cannot guarantee a safe result, and only ever to move my branch forward, so that my work is never silently overwritten.
 52. As the user, I want leftover worktrees and branches cleaned up and reconciled after a crash, so that my repository does not fill with abandoned work.
 53. As the user, I want AgentOS never to push to any remote, so that nothing leaves my computer without me.
 
@@ -123,10 +123,11 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 - Interface as in CORE_PILLARS §9, with two additions: preparing a Project takes its slug, and creating a worktree takes the Project id.
 - Inspection refuses a path that is not the repository's top folder, a path inside AgentOS's worktree folder, a base branch with uncommitted changes, and SHA-256 repositories.
 - The set of files a Task may change is a list of exact files or folder prefixes, with no wildcards.
+- A **Worktree** separates a Task's changes, not its permissions: it is not a security boundary. What a Task can access stays with its Session's execution environment and AgentOS's permission controls (M2.7); the Repo Manager does not replace them.
 - Every git call runs with hooks and file monitors off, in an environment built from scratch (no inherited Git variables, no pager, editor, password prompt or network protocol), with branch names and paths passed so they cannot be read as options, and with branch names and Project slugs checked first.
 - The system git configuration is ignored and the user's global configuration is kept, so Git LFS works. Accepted risk (owner decision, 2026-12-15): programs that the user's global configuration runs during checkout and add, such as LFS filters, still run.
 - Integration uses a merge commit; a conflict leaves the integration branch unchanged.
-- Final delivery always needs approval, checked through a local fail-closed approval port. It inspects the user's checkout again and refuses unless it is clean and on the base branch; if the base branch has moved, it changes nothing and reports that a decision is required; otherwise it only moves the base branch forward. It emits a new "repository delivered" event, never the per-Task "integrated" event.
+- Final delivery always needs approval, checked through a local fail-closed approval port. Before changing anything, it inspects the user's checkout again and refuses unless the checkout is on the base branch with no uncommitted changes and no untracked files (ignored files aside). It detects conflicts first: if the base branch has moved so that the Integration branch no longer follows it, it changes nothing and reports that a decision is required. Whenever it cannot guarantee a safe result, it stops and asks the user; it never silently overwrites the user's work. Otherwise it only moves the base branch forward. It emits a new "repository delivered" event, never the per-Task "integrated" event.
 - Delivery and reconciliation are built last.
 
 **Between the Pillars**
@@ -149,7 +150,7 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 **What is tested, per Pillar**
 - Session Manager: redaction (including what is stored and replayed); host Session options; every outcome (completed, failed, Cost limit reached, timed out, too many turns); state and event saved together; event identity and terminal content; no secret in Session rows or checkpoints; checkpoint order and uniqueness; interrupt, suspend and stale-Session recovery; its migration's shape, ancestry and downgrade; the opt-in real call (owner only).
 - MultiAgent Manager and packages service: installing the reference package; refusing tampered, linked and forbidden packages, duplicate settings and an unmet version range; a source folder changed after staging does not change what is installed, and installed files cannot run as programs; approval required; Roster gaps; one Task per Agent instance; the concurrency limit under simultaneous requests against the real database; the Specialist Session description against saved expected files; the packages service never reading private tables.
-- Repo Manager: one shared hostile-repository fixture that tries every way repository content could run code (hooks, file monitors and similar), none of which may run; inherited Git variables, option-like branch names, special path syntax, and paths with spaces or newlines; a dirty base branch, a wrong path and a SHA-256 repository are refused; worktree creation; a change outside the allowed files is detected; diffs and overlapping changes; a conflict leaves the integration branch unchanged; delivery is refused without approval, refused with a dirty checkout (files unchanged byte for byte), and changes nothing when the base branch has moved.
+- Repo Manager: one shared hostile-repository fixture that tries every way repository content could run code (hooks, file monitors and similar), none of which may run; inherited Git variables, option-like branch names, special path syntax, and paths with spaces or newlines; a dirty base branch, a wrong path and a SHA-256 repository are refused; worktree creation; a change outside the allowed files is detected; diffs and overlapping changes; a conflict leaves the integration branch unchanged; delivery is refused without approval, refused with uncommitted changes or an untracked file in the user's checkout (files unchanged byte for byte), and changes nothing and asks for a decision when the base branch has moved.
 
 **Prior art in the repository:** the event-log integration tests (real PostgreSQL in an isolated, per-run database); the migration tests (upgrade, downgrade, ancestry and the full model-versus-migration comparison); the import-rule tests; the secret-leak tests for the command line; and the test-database guard tests added for parallel work. Each milestone keeps all checks and the foundation verification green with its own test database names and ports.
 
@@ -196,7 +197,7 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 **Repo Manager:** everything for the demo, plus:
 - [ ] Diffs and overlapping changes work.
 - [ ] Integration works, and a conflict leaves the integration branch unchanged.
-- [ ] Delivery is approval-gated and safe for the user's checkout.
+- [ ] Delivery is approval-gated and safe for the user's checkout: it refuses uncommitted or untracked changes, detects conflicts before changing anything, stops and asks when safety cannot be guaranteed, and never silently overwrites the user's work.
 - [ ] Worktree removal and reconciliation work.
 - [ ] The status section is written and the branch is reviewed; it merges last.
 

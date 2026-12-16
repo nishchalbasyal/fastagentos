@@ -101,6 +101,29 @@ def test_redacts_sdk_secret_marker_anywhere_in_string() -> None:
     }
 
 
+def test_redacts_secrets_assigned_inside_prose() -> None:
+    p: dict[str, JsonValue] = {
+        "log": "login failed: password=hunter2 for alice",
+        "header": "sent Authorization: Bearer abc.def-123 upstream",
+        "json": 'body {"api_key": "k-123", "tokens": 5}',
+        "env": "set AWS_SECRET_ACCESS_KEY=abc/def+ghi and retried",
+        "bare": "retry with Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig",
+        "plain": "password reset requested; tokens: 1200, token_count=5, ratio=3:2",
+        "prose": "Basic setup done",
+        "quoted": "config passwd = \"two words\" and secret: 'a b c' end",
+    }
+    assert redact(p) == {
+        "log": "login failed: password=[REDACTED] for alice",
+        "header": "sent Authorization: [REDACTED] upstream",
+        "json": 'body {"api_key": "[REDACTED]", "tokens": 5}',
+        "env": "set AWS_SECRET_ACCESS_KEY=[REDACTED] and retried",
+        "bare": "retry with Bearer [REDACTED]",
+        "plain": "password reset requested; tokens: 1200, token_count=5, ratio=3:2",
+        "prose": "Basic setup done",
+        "quoted": "config passwd = \"[REDACTED]\" and secret: '[REDACTED]' end",
+    }
+
+
 def test_redacts_url_user_info_without_changing_url() -> None:
     p: dict[str, JsonValue] = {
         "url": "https://alice:secret@example.com/path?q=ok",

@@ -54,8 +54,17 @@ _SEPARATORS: Final = re.compile(r"[^a-z0-9]+")
 # URL user-info: everything between `://` and the last `@` before the host ends
 # (at `/`, `?`, `#` or whitespace), so an unencoded `@` in a password is covered too.
 _URL_USER_INFO: Final = re.compile(r"://[^/?#\s]+@")
-# A query parameter `?name=value` or `&name=value`; the value ends at `&`, `#` or whitespace.
-_QUERY_PARAMETER: Final = re.compile(r"(?P<lead>[?&](?P<name>[^=&#\s]+)=)[^&#\s]*")
+# `name=value` or `name: value` anywhere in a string: prose, a query string, JSON-like text.
+# The value sits in a lookahead so a match never swallows the next assignment. A quoted value
+# runs to its closing quote; a bare one may start with an HTTP auth scheme and ends at
+# whitespace, `&`, `#`, `,`, `;`, a quote or `<>`.
+_ASSIGNMENT: Final = re.compile(
+    r"(?<![\w.-])(?P<name>[A-Za-z_][\w.-]*)[\"']?[ \t]*[:=][ \t]*"
+    r"(?=\"(?P<double>[^\"]*)\"|'(?P<single>[^']*)'"
+    r"|(?P<bare>(?:(?:Bearer|Basic|Token)[ \t]+)?[^\s&#,;\"'<>]+))"
+)
+# A bare `Bearer <credential>` or `Basic <credential>`; short words after "Basic" are prose.
+_AUTH_SCHEME: Final = re.compile(r"\b(?P<scheme>Bearer|Basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}")
 
 
 def _normalize_key(key: str) -> str:
@@ -68,10 +77,16 @@ def _is_secret_key(key: str) -> bool:
     return normalized in _SECRET_KEYS or normalized.endswith(_SECRET_SUFFIXES)
 
 
-def _redact_query_parameter(match: re.Match[str]) -> str:
-    if _is_secret_key(match["name"]):
-        return match["lead"] + REDACTED
-    return match[0]
+def _redact_assignments(value: str) -> str:
+    pieces: list[str] = []
+    copied_up_to = 0
+    for match in _ASSIGNMENT.finditer(value):
+        group = next(name for name in ("double", "single", "bare") if match[name] is not None)
+        start, end = match.span(group)
+        if start >= copied_up_to and _is_secret_key(match["name"]):
+            pieces += [value[copied_up_to:start], REDACTED]
+            copied_up_to = end
+    return "".join(pieces) + value[copied_up_to:]
 
 
 def _redact_value(value: JsonValue) -> JsonValue:
@@ -82,8 +97,9 @@ def _redact_value(value: JsonValue) -> JsonValue:
     if isinstance(value, str):
         if _SECRET_VALUE_MARKER in value:
             return REDACTED
-        without_user_info = _URL_USER_INFO.sub(f"://{REDACTED}@", value)
-        return _QUERY_PARAMETER.sub(_redact_query_parameter, without_user_info)
+        value = _URL_USER_INFO.sub(f"://{REDACTED}@", value)
+        value = _redact_assignments(value)
+        return _AUTH_SCHEME.sub(rf"\g<scheme> {REDACTED}", value)
     return value
 
 

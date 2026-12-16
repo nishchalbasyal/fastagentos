@@ -71,7 +71,8 @@ if [[ ! -s "$PORT_FILE" ]]; then
   echo "Timed out waiting for the local credential proxy" >&2
   exit 1
 fi
-IFS= read -r PROXY_PORT < "$PORT_FILE"
+# `read` returns 1 at a final line without a newline; under `set -e` that would end the probe silently.
+IFS= read -r PROXY_PORT < "$PORT_FILE" || [[ -n "$PROXY_PORT" ]]
 if [[ ! "$PROXY_PORT" =~ ^[0-9]+$ ]] || [[ "$PROXY_PORT" == "0" ]]; then
   echo "The local credential proxy returned an invalid port" >&2
   exit 1

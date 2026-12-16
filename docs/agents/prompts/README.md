@@ -8,8 +8,9 @@ Claude (as controller) writes every new prompt here, in `codex/` or `copilot/`, 
 
 | Prompt | Worker / where it works | Issues | State |
 |---|---|---|---|
-| `codex/codex-5-6-fix-round-1.md` | Codex, `agentos-m2.2-lifecycle` | #5, #6 | **Ready to send.** Fix round 1 after Claude's review. |
-| `copilot/copilot-4-8-fix-round-1.md` | Copilot, `agentos-m2.2-adapter` | #4, #8 | **Ready to send.** A1 and P1 required; A3, A4, P2 small. |
+| `codex/codex-6-fix-round-2.md` | Codex, `agentos-m2.2-lifecycle` | #6 | **Ready to send.** One item: recovery must skip Sessions this manager is still running. |
+| `codex/codex-5-6-fix-round-1.md` | Codex, `agentos-m2.2-lifecycle` | #5, #6 | Sent; done in d8d5794. #5 accepted. |
+| `copilot/copilot-4-8-fix-round-1.md` | Copilot, `agentos-m2.2-adapter` | #4, #8 | Sent; reply pending. A1 and P1 required; A3, A4, P2 small. |
 | `copilot/copilot-21-fix-commit-m2.4-plan.md` | Copilot, new chat; commits in `agentos-m2.4` | #21 | **Ready to send.** Apply corrections A–I and commit the M2.4 plan. |
 | `codex/codex-9-revise-m2.3-plan.md` | Codex, in `AI System` | #9 | Sent twice on 2026-12-16; both runs were interrupted. Resend, or tell Claude the plan is done. |
 

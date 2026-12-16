@@ -30,7 +30,7 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 ### Session Manager (M2.2)
 
 1. As the user, I want every **Session** to stop when it reaches its **Cost limit**, so that one model run cannot keep spending past what I allowed.
-2. As the **Master Agent**, I want every Session to end in exactly one recorded outcome (completed, failed, timed out, budget exhausted or too many turns) with its spending recorded, and never a failure reported as success, so that I never act on a broken result and can ask the user before more of the **Project budget** is spent.
+2. As the **Master Agent**, I want every Session to end in exactly one recorded outcome (completed, failed, timed out, Cost limit reached or too many turns) with its spending recorded, and never a failure reported as success, so that I never act on a broken result and can ask the user before more of the **Project budget** is spent.
 3. As the user, I want planning Sessions on my computer to run with no tools and no access to my project files, so that a model call cannot change anything.
 4. As the user, I want my personal Claude settings, skills and memory never to load into an AgentOS Session, so that my private configuration never reaches an agent.
 5. As the user, I want each Session to get its own empty working folder and its own configuration folder, so that Sessions cannot read each other's transcripts or my repository.
@@ -99,7 +99,7 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 
 **Session Manager (M2.2)**
 - Interface as in CORE_PILLARS §6: start, wait, interrupt, checkpoint, suspend, recover interrupted Sessions, and a read-only Session view.
-- The model connection is a streaming interface: a request (prompt, system prompt, model, optional output schema, turn limit, Cost limit, configuration folder, working folder, optional SDK session to resume) produces text pieces, usage updates and one final result whose status is completed, failed, budget exhausted or too many turns, with cost, turns and token counts. Interrupting means cancelling the consumer.
+- The model connection is a streaming interface: a request (prompt, system prompt, model, optional output schema, turn limit, Cost limit, configuration folder, working folder, optional SDK session to resume) produces text pieces, usage updates and one final result whose status is completed, failed, Cost limit reached (internal status `budget_exhausted`, unchanged) or too many turns, with cost, turns and token counts. Interrupting means cancelling the consumer.
 - Host Sessions run with no tools, no setting sources, no MCP servers, auto-memory disabled, and a per-Session configuration folder and empty working folder ([ADR 0003](../../decisions/0003-claude-agent-sdk-runtime.md)).
 - "Too many turns" from the SDK becomes a failed Session with the reason "max_turns".
 - The SDK's Cost limit can overshoot slightly, so the real call records its cost rather than asserting it stayed under the limit.
@@ -147,7 +147,7 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 3. **The snapshot call between the Session Manager and the Repo Manager.** Each side tests its half against a fake of the other, with the exact agreed shape.
 
 **What is tested, per Pillar**
-- Session Manager: redaction (including what is stored and replayed); host Session options; every outcome (completed, failed, budget exhausted, timed out, too many turns); state and event saved together; event identity and terminal content; no secret in Session rows or checkpoints; checkpoint order and uniqueness; interrupt, suspend and stale-Session recovery; its migration's shape, ancestry and downgrade; the opt-in real call (owner only).
+- Session Manager: redaction (including what is stored and replayed); host Session options; every outcome (completed, failed, Cost limit reached, timed out, too many turns); state and event saved together; event identity and terminal content; no secret in Session rows or checkpoints; checkpoint order and uniqueness; interrupt, suspend and stale-Session recovery; its migration's shape, ancestry and downgrade; the opt-in real call (owner only).
 - MultiAgent Manager and packages service: installing the reference package; refusing tampered, linked and forbidden packages, duplicate settings and an unmet version range; a source folder changed after staging does not change what is installed, and installed files cannot run as programs; approval required; Roster gaps; one Task per Agent instance; the concurrency limit under simultaneous requests against the real database; the Specialist Session description against saved expected files; the packages service never reading private tables.
 - Repo Manager: one shared hostile-repository fixture that tries every way repository content could run code (hooks, file monitors and similar), none of which may run; inherited Git variables, option-like branch names, special path syntax, and paths with spaces or newlines; a dirty base branch, a wrong path and a SHA-256 repository are refused; worktree creation; a change outside the allowed files is detected; diffs and overlapping changes; a conflict leaves the integration branch unchanged; delivery is refused without approval, refused with a dirty checkout (files unchanged byte for byte), and changes nothing when the base branch has moved.
 
@@ -211,7 +211,7 @@ What each Pillar must do by the demo is listed under Acceptance below, by capabi
 ## Out of Scope
 
 - The Feedback Agent (M2.5), the Master Agent and the full end-to-end flow (M2.6).
-- Feedback Agent review Sessions: they run in containers (M2.7), and the Session Manager built here runs host Sessions only.
+- Feedback Agent review Sessions: they are M2.5's work, run through this Session Manager on the fake model until container Sessions arrive in M2.7.
 - Calling stale-Session recovery at every AgentOS startup, and resuming from checkpoints (M2.10).
 - The isolation plane, the Agent Gateway, container Sessions and execution grants (M2.7); only the opt-in SDK-in-container probe is included.
 - The full Resource & Device Manager (M2.8); only the fixed-concurrency admission policy is included.

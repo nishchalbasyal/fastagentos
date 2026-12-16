@@ -29,12 +29,12 @@ def test_m24_upgrade_creates_repository_tables(fresh_db_url: str) -> None:
     assert ScriptDirectory.from_config(config).get_current_head() == "0004"
 
 
-def test_m24_revision_branches_from_0001() -> None:
+def test_m24_revision_follows_m23() -> None:
     script = ScriptDirectory.from_config(_config("postgresql://unused"))
     revision = script.get_revision("0004")
 
     assert revision is not None
-    assert revision.down_revision == "0001"
+    assert revision.down_revision == "0003"
     assert "0001" in {item.revision for item in script.walk_revisions("base", "0004")}
 
 

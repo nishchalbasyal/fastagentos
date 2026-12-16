@@ -4,7 +4,8 @@ import hashlib
 import json
 from uuid import UUID
 
-from sqlalchemy import select
+from pydantic import JsonValue, TypeAdapter
+from sqlalchemy import func, select, text
 
 from agentos.core.ids import new_id
 from agentos.infrastructure.events import Event, EventBus
@@ -14,13 +15,20 @@ from agentos.infrastructure.storage.postgres.models import (
     AgentSkillRow,
     AgentVersionRow,
 )
+from agentos.pillars.multi_agent_manager.admission import decide_admission
 from agentos.pillars.multi_agent_manager.interface import (
     AgentDefinition,
     AgentInstanceRef,
+    Assignment,
     RecruitmentRequest,
+    ResourceRequest,
     RosterVersion,
+    TaskAssignmentContext,
     VersionSource,
 )
+
+_RESOURCE_DECLARATIONS = TypeAdapter(dict[str, JsonValue])
+_PROJECT_ASSIGNMENT_LOCK_KEY = 0x4D324D33
 
 
 class AgentVersionConflict(ValueError):
@@ -200,6 +208,120 @@ class AgentRepository:
                 )
                 for role, version_id, created_at in result.all()
             ]
+
+    async def assignment_resources(self, role: str) -> tuple[UUID, dict[str, JsonValue]] | None:
+        async with self._event_bus.transaction() as transaction:
+            result = await transaction.session.execute(
+                select(AgentVersionRow, AgentRow)
+                .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
+                .where(
+                    AgentRow.role == role,
+                    AgentRow.enabled.is_(True),
+                    AgentVersionRow.status == "active",
+                )
+                .order_by(AgentVersionRow.created_at.desc(), AgentVersionRow.id.asc())
+                .limit(1)
+            )
+            version_and_agent = result.one_or_none()
+            if version_and_agent is None:
+                return None
+            version, _agent = version_and_agent
+            resources = version.definition.get("resources")
+            if not isinstance(resources, dict):
+                raise ValueError("active Agent version has no resource declarations")
+            return version.id, _RESOURCE_DECLARATIONS.validate_python(resources)
+
+    async def assign(
+        self,
+        context: TaskAssignmentContext,
+        request: ResourceRequest,
+        agent_version_id: UUID,
+        project_limit: int,
+    ) -> Assignment:
+        async with self._event_bus.transaction() as transaction:
+            await transaction.session.execute(
+                text("SELECT pg_advisory_xact_lock(:lock_key, hashtext(:project_id))"),
+                {
+                    "lock_key": _PROJECT_ASSIGNMENT_LOCK_KEY,
+                    "project_id": str(context.project_id),
+                },
+            )
+            working_count = await transaction.session.scalar(
+                select(func.count(AgentInstanceRow.id)).where(
+                    AgentInstanceRow.project_id == context.project_id,
+                    AgentInstanceRow.status == "working",
+                )
+            )
+            if working_count is None:
+                raise RuntimeError("working instance count query returned no result")
+            admission = decide_admission(request, working_count, project_limit)
+            if admission.decision != "launch":
+                return Assignment(
+                    task_id=context.task_id,
+                    decision=admission.decision,
+                    reason=admission.reason,
+                )
+
+            result = await transaction.session.execute(
+                select(AgentInstanceRow, AgentRow)
+                .join(AgentVersionRow, AgentVersionRow.id == AgentInstanceRow.agent_version_id)
+                .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
+                .where(
+                    AgentInstanceRow.project_id == context.project_id,
+                    AgentInstanceRow.status == "idle",
+                    AgentInstanceRow.agent_version_id == agent_version_id,
+                    AgentVersionRow.status == "active",
+                    AgentRow.enabled.is_(True),
+                    AgentRow.role == context.role,
+                )
+                .order_by(AgentInstanceRow.created_at, AgentInstanceRow.id)
+                .with_for_update(of=AgentInstanceRow, skip_locked=True)
+                .limit(1)
+            )
+            instance_and_agent = result.one_or_none()
+            if instance_and_agent is None:
+                return Assignment(
+                    task_id=context.task_id,
+                    decision="queue",
+                    reason="no idle Specialist is available for the Task role",
+                )
+            instance, _agent = instance_and_agent
+            instance.status = "working"
+            await transaction.session.flush()
+            await transaction.record(
+                Event(
+                    type="workforce.agent.assigned",
+                    actor="multi_agent_manager",
+                    project_id=context.project_id,
+                    task_id=context.task_id,
+                    agent_instance_id=instance.id,
+                    payload={"agent_version_id": str(agent_version_id)},
+                )
+            )
+            return Assignment(
+                task_id=context.task_id,
+                agent_instance_id=instance.id,
+                decision="launch",
+                reason=admission.reason,
+            )
+
+    async def release(self, instance_id: UUID) -> None:
+        async with self._event_bus.transaction() as transaction:
+            instance = await transaction.session.scalar(
+                select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update()
+            )
+            if instance is None or instance.status != "working":
+                return
+            instance.status = "idle"
+            await transaction.session.flush()
+            await transaction.record(
+                Event(
+                    type="workforce.agent.released",
+                    actor="multi_agent_manager",
+                    project_id=instance.project_id,
+                    agent_instance_id=instance_id,
+                )
+            )
 
     async def recruit(
         self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]

@@ -4,15 +4,19 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
+from pydantic import JsonValue
 
 from agentos.pillars.multi_agent_manager.interface import (
     AgentDefinition,
     AgentInstanceRef,
     ApprovedRoster,
+    Assignment,
     RecruitmentRequest,
+    ResourceRequest,
     RoleRequirement,
     RosterProposal,
     RosterVersion,
+    TaskAssignmentContext,
     VersionSource,
 )
 from agentos.pillars.multi_agent_manager.manager import MultiAgentManager
@@ -88,6 +92,21 @@ class _Repository:
                 )
                 self.recruitment_events.append((project_id, instance_id))
         return instances
+
+    async def assignment_resources(self, role: str) -> tuple[UUID, dict[str, JsonValue]] | None:
+        raise AssertionError("roster operations do not assign Tasks")
+
+    async def assign(
+        self,
+        context: TaskAssignmentContext,
+        request: ResourceRequest,
+        agent_version_id: UUID,
+        project_limit: int,
+    ) -> Assignment:
+        raise AssertionError("roster operations do not assign Tasks")
+
+    async def release(self, instance_id: UUID) -> None:
+        raise AssertionError("roster operations do not release Specialists")
 
 
 def _manager(

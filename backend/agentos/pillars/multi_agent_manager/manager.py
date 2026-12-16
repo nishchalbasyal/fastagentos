@@ -3,15 +3,25 @@
 from typing import Protocol
 from uuid import UUID
 
+from pydantic import JsonValue
+
 from agentos.infrastructure.events import Event
+from agentos.pillars.multi_agent_manager.admission import (
+    build_resource_request,
+    effective_project_limit,
+)
 from agentos.pillars.multi_agent_manager.interface import (
     AgentDefinition,
     AgentInstanceRef,
     ApprovedRoster,
+    Assignment,
     RecruitmentRequest,
+    ResourceRequest,
     RoleRequirement,
     RosterProposal,
     RosterVersion,
+    TaskAssignmentContext,
+    TaskContextProvider,
     VersionSource,
 )
 from agentos.services.packages.interface import (
@@ -36,11 +46,30 @@ class _AgentRepository(Protocol):
         self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]
     ) -> list[AgentInstanceRef]: ...
 
+    async def assignment_resources(self, role: str) -> tuple[UUID, dict[str, JsonValue]] | None: ...
+
+    async def assign(
+        self,
+        context: TaskAssignmentContext,
+        request: ResourceRequest,
+        agent_version_id: UUID,
+        project_limit: int,
+    ) -> Assignment: ...
+
+    async def release(self, instance_id: UUID) -> None: ...
+
 
 class MultiAgentManager:
-    def __init__(self, *, package_catalog: _PackageCatalog, repository: _AgentRepository) -> None:
+    def __init__(
+        self,
+        *,
+        package_catalog: _PackageCatalog,
+        repository: _AgentRepository,
+        task_context_provider: TaskContextProvider | None = None,
+    ) -> None:
         self._package_catalog = package_catalog
         self._repository = repository
+        self._task_context_provider = task_context_provider
 
     async def register_version(self, definition: AgentDefinition, source: VersionSource) -> UUID:
         return await self._repository.register_version(definition, source)
@@ -76,6 +105,31 @@ class MultiAgentManager:
             if task_count > 0 and (version_id := roster.versions_by_role.get(role)) is not None
         )
         return await self._repository.recruit(project_id, requests)
+
+    async def assign(self, task_id: UUID) -> Assignment:
+        if self._task_context_provider is None:
+            raise RuntimeError("TaskContextProvider is required for assignment")
+        context = await self._task_context_provider.get_task_context(task_id)
+        if context.task_id != task_id:
+            raise ValueError("TaskContextProvider returned context for a different Task")
+        version_resources = await self._repository.assignment_resources(context.role)
+        if version_resources is None:
+            return Assignment(
+                task_id=task_id,
+                decision="reject",
+                reason="no enabled active Specialist is registered for the Task role",
+            )
+        agent_version_id, agent_resources = version_resources
+        request = build_resource_request(context, agent_resources)
+        return await self._repository.assign(
+            context,
+            request,
+            agent_version_id,
+            effective_project_limit(context),
+        )
+
+    async def release(self, instance_id: UUID) -> None:
+        await self._repository.release(instance_id)
 
     async def handle_installation_completed(self, event: Event) -> UUID:
         if event.type != "packages.installation.completed":

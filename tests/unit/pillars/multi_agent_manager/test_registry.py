@@ -10,8 +10,11 @@ from agentos.infrastructure.events import Event
 from agentos.pillars.multi_agent_manager.interface import (
     AgentDefinition,
     AgentInstanceRef,
+    Assignment,
     RecruitmentRequest,
+    ResourceRequest,
     RosterVersion,
+    TaskAssignmentContext,
     VersionSource,
 )
 from agentos.pillars.multi_agent_manager.manager import MultiAgentManager
@@ -89,6 +92,21 @@ class _Repository:
         self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]
     ) -> list[AgentInstanceRef]:
         raise AssertionError("registry operations do not recruit Specialists")
+
+    async def assignment_resources(self, role: str) -> tuple[UUID, dict[str, JsonValue]] | None:
+        raise AssertionError("registry operations do not assign Tasks")
+
+    async def assign(
+        self,
+        context: TaskAssignmentContext,
+        request: ResourceRequest,
+        agent_version_id: UUID,
+        project_limit: int,
+    ) -> Assignment:
+        raise AssertionError("registry operations do not assign Tasks")
+
+    async def release(self, instance_id: UUID) -> None:
+        raise AssertionError("registry operations do not release Specialists")
 
 
 def _package(

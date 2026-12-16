@@ -23,6 +23,7 @@ from agentos.infrastructure.storage.postgres.models import (
     AgentVersionRow,
     PackageInstallationRow,
 )
+from agentos.pillars.multi_agent_manager.interface import TaskAssignmentContext
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,6 +35,14 @@ def _installer_api() -> ModuleType:
 class _Approval:
     async def approve_installation(self, package_id: str, version: str, digest_sha256: str) -> bool:
         return True
+
+
+class _TaskContexts:
+    def __init__(self, contexts: dict[UUID, TaskAssignmentContext]) -> None:
+        self.contexts = contexts
+
+    async def get_task_context(self, task_id: UUID) -> TaskAssignmentContext:
+        return self.contexts[task_id]
 
 
 async def test_reference_package_installs_and_records_installation(
@@ -204,7 +213,10 @@ async def test_reference_package_install_records_install_and_registry(
 
 
 async def _reference_manager_stack(
-    migrated_db_url: str, tmp_path: Path
+    migrated_db_url: str,
+    tmp_path: Path,
+    *,
+    task_context_provider: Any | None = None,
 ) -> tuple[Any, Any, EventBus, Any, Any, Path, Any]:
     installer_api = _installer_api()
     catalog_api = import_module("agentos.services.packages.catalog")
@@ -228,6 +240,7 @@ async def _reference_manager_stack(
             session_factory=session_factory,
         ),
         repository=repository_api.AgentRepository(event_bus=event_bus),
+        task_context_provider=task_context_provider,
     )
     source = tmp_path / "frontend-developer"
     shutil.copytree(_REPO_ROOT / "agent_templates" / "frontend-developer", source)
@@ -374,3 +387,214 @@ async def test_recruitment_persists_reference_specialist_instances(
     assert len(recruited_events) == 2
     assert len([event for event in events if event.type == "workforce.agent.recruited"]) == 2
     assert all(event.project_id == project_id for event in recruited_events)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_assignments_do_not_exceed_limit_or_double_book(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from asyncio import gather
+    from decimal import Decimal
+
+    from agentos.core.ids import new_id
+    from agentos.infrastructure.storage.postgres.models import (
+        AgentInstanceRow,
+        EventRow,
+        ProjectRow,
+    )
+    from agentos.pillars.multi_agent_manager.interface import ApprovedRoster
+
+    project_id = new_id()
+    task_ids = tuple(new_id() for _ in range(8))
+    task_context_provider = _TaskContexts(
+        {
+            task_id: TaskAssignmentContext(
+                project_id=project_id,
+                task_id=task_id,
+                role="frontend-developer",
+                project_max_concurrency=2,
+            )
+            for task_id in task_ids
+        }
+    )
+    (
+        engine,
+        session_factory,
+        _event_bus,
+        manager,
+        installer,
+        source,
+        subscription,
+    ) = await _reference_manager_stack(
+        migrated_db_url, tmp_path, task_context_provider=task_context_provider
+    )
+    try:
+        await installer.install(
+            source,
+            source="builtin",
+            source_ref="agent_templates/frontend-developer",
+        )
+        installation_event = await anext(subscription)
+        version_id = await manager.handle_installation_completed(installation_event)
+        async with session_factory() as session:
+            session.add(
+                ProjectRow(
+                    id=project_id,
+                    name="M2.3 concurrent assignment test",
+                    slug="m23-concurrent-assignment-test",
+                    goal="Verify assignment locking.",
+                    repo_path=str(tmp_path),
+                    base_branch="main",
+                    budget_usd=Decimal("10"),
+                    max_concurrency=2,
+                )
+            )
+            await session.commit()
+        await manager.recruit(
+            project_id,
+            ApprovedRoster(
+                versions_by_role={"frontend-developer": version_id},
+                tasks_by_role={"frontend-developer": 2},
+                project_max_concurrency=2,
+            ),
+        )
+
+        assignments = await gather(*(manager.assign(task_id) for task_id in task_ids))
+        async with session_factory() as session:
+            working_rows = list(
+                (
+                    await session.scalars(
+                        select(AgentInstanceRow).where(
+                            AgentInstanceRow.project_id == project_id,
+                            AgentInstanceRow.status == "working",
+                        )
+                    )
+                ).all()
+            )
+            assignment_events = list(
+                (
+                    await session.scalars(
+                        select(EventRow).where(EventRow.type == "workforce.agent.assigned")
+                    )
+                ).all()
+            )
+    finally:
+        subscription.close()
+        await engine.dispose()
+
+    launched = [assignment for assignment in assignments if assignment.decision == "launch"]
+    instance_ids = [assignment.agent_instance_id for assignment in launched]
+    assert len(launched) == min(len(task_ids), 2)
+    assert len(set(instance_ids)) == len(instance_ids)
+    assert len(working_rows) == 2
+    assert {row.id for row in working_rows} == set(instance_ids)
+    assert len(assignment_events) == len(launched)
+    assert len({event.task_id for event in assignment_events}) == len(assignment_events)
+    assert len({event.agent_instance_id for event in assignment_events}) == len(assignment_events)
+
+
+@pytest.mark.asyncio
+async def test_one_task_per_instance_and_concurrency_limit(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from decimal import Decimal
+
+    from agentos.core.ids import new_id
+    from agentos.infrastructure.storage.postgres.models import (
+        AgentInstanceRow,
+        EventRow,
+        ProjectRow,
+    )
+    from agentos.pillars.multi_agent_manager.interface import ApprovedRoster
+
+    project_id = new_id()
+    first_task_id = new_id()
+    second_task_id = new_id()
+    task_context_provider = _TaskContexts(
+        {
+            task_id: TaskAssignmentContext(
+                project_id=project_id,
+                task_id=task_id,
+                role="frontend-developer",
+                project_max_concurrency=1,
+            )
+            for task_id in (first_task_id, second_task_id)
+        }
+    )
+    (
+        engine,
+        session_factory,
+        _event_bus,
+        manager,
+        installer,
+        source,
+        subscription,
+    ) = await _reference_manager_stack(
+        migrated_db_url, tmp_path, task_context_provider=task_context_provider
+    )
+    try:
+        await installer.install(
+            source,
+            source="builtin",
+            source_ref="agent_templates/frontend-developer",
+        )
+        installation_event = await anext(subscription)
+        version_id = await manager.handle_installation_completed(installation_event)
+        async with session_factory() as session:
+            session.add(
+                ProjectRow(
+                    id=project_id,
+                    name="M2.3 one Task assignment test",
+                    slug="m23-one-task-assignment-test",
+                    goal="Verify one Task per Specialist.",
+                    repo_path=str(tmp_path),
+                    base_branch="main",
+                    budget_usd=Decimal("10"),
+                    max_concurrency=1,
+                )
+            )
+            await session.commit()
+        await manager.recruit(
+            project_id,
+            ApprovedRoster(
+                versions_by_role={"frontend-developer": version_id},
+                tasks_by_role={"frontend-developer": 1},
+                project_max_concurrency=1,
+            ),
+        )
+
+        first = await manager.assign(first_task_id)
+        queued = await manager.assign(second_task_id)
+        assert first.agent_instance_id is not None
+        await manager.release(first.agent_instance_id)
+        retried = await manager.assign(second_task_id)
+        async with session_factory() as session:
+            instance = await session.get(AgentInstanceRow, first.agent_instance_id)
+            assignment_events = list(
+                (
+                    await session.scalars(
+                        select(EventRow)
+                        .where(EventRow.type == "workforce.agent.assigned")
+                        .order_by(EventRow.id)
+                    )
+                ).all()
+            )
+            release_events = list(
+                (
+                    await session.scalars(
+                        select(EventRow).where(EventRow.type == "workforce.agent.released")
+                    )
+                ).all()
+            )
+    finally:
+        subscription.close()
+        await engine.dispose()
+
+    assert first.decision == "launch"
+    assert queued.decision == "queue"
+    assert retried.decision == "launch"
+    assert retried.agent_instance_id == first.agent_instance_id
+    assert instance is not None and instance.status == "working"
+    assert [event.task_id for event in assignment_events] == [first_task_id, second_task_id]
+    assert {event.agent_instance_id for event in assignment_events} == {first.agent_instance_id}
+    assert len(release_events) == 1

@@ -94,3 +94,7 @@
 ## 2026-12-16: M2.3 built and accepted (#10–#20 closed)
 
 - `m2.3-multiagent-manager` = f84554f (13 worker commits + controller status note; not pushed). check.sh 406 passed, verify-foundation passed on review ports; 58/60 plan test names (2 covered); 4 mutation checks all caught. #17 ruling: pure decide_admission called inside the locked transaction until M2.8. Next: #31 merge into main (owner approval; re-chain 0003 → 0002).
+
+## 2026-12-16: M2.4 built and accepted (#22–#29 closed)
+
+- `m2.4-repo-manager` = 41929f5 (not pushed). check.sh 397 passed, verify-foundation passed on review ports; 46/47 plan test names (CAS test removed by ruling); mutation checks: hooks 31 failed, fsmonitor 33, dirty delivery 2, both on-base checks 1. Worker accidentally ran uv in `AI System`: venv now matches main lock (dry-run: no changes). Next: #31 and #32 merges (owner approval).

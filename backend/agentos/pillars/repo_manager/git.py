@@ -29,8 +29,13 @@ class GitError(AgentOSError):
 class GitRunner:
     """Run Git with a clean environment and repository-controlled features disabled."""
 
-    def __init__(self, timeout: float = 30) -> None:
+    def __init__(self, timeout: float = 30, environment: Mapping[str, str] | None = None) -> None:
         self._timeout = timeout
+        self._environment = (
+            {}
+            if environment is None
+            else {key: value for key, value in environment.items() if key in _ENVIRONMENT_KEYS}
+        )
 
     def run(
         self,
@@ -43,6 +48,7 @@ class GitRunner:
             raise ValueError("A Git subcommand is required.")
 
         env = {key: value for key, value in os.environ.items() if key in _ENVIRONMENT_KEYS}
+        env.update(self._environment)
         if environment is not None:
             env.update(
                 (key, value) for key, value in environment.items() if key in _ENVIRONMENT_KEYS
@@ -120,3 +126,9 @@ def validate_write_paths(paths: Sequence[str]) -> list[str]:
             raise ValueError(f"Invalid write path: {path!r}")
         validated.append(path)
     return validated
+
+
+def path_is_within_scope(path: str, write_paths: Sequence[str]) -> bool:
+    return any(
+        path == allowed or path.startswith(f"{allowed.rstrip('/')}/") for allowed in write_paths
+    )

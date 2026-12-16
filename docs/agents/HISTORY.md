@@ -46,3 +46,9 @@
 - They now live in `docs/agents/`: `contract.md`, `master-plan.md`, `HISTORY.md`, and `prompts/{codex,copilot}/` with `prompts/README.md` as the index. Root `AGENTS.md` and `.github/copilot-instructions.md` point here; `CLAUDE.md` tells Claude to write new prompts here.
 - Copies were verified with SHA-256. Only the contract path inside three prompts and `master-plan.md` changed. Sent, superseded and duplicate prompts went to `AI System/.superpowers/archive/2026-12-16/` (local); nothing was deleted.
 - The earlier coordination plan (git-ref claims, `docs/development/agent-workflow/`) is superseded by this smaller cleanup and archived with the rest.
+
+## 2026-12-16: M2.2 worker fixes accepted and merged
+
+- Codex fix rounds d8d5794 and 2eca27f (#5, #6) and Copilot fix round 514df6f + 5eaf5f1 (#4, #8) reviewed by Claude in separate review checkouts: check.sh passes on each, and deliberately breaking each fix fails its tests (A4's chmod is the one fix no test guards on its own; the folder is still created 0700).
+- Merged into `m2.2-session-manager` (3d3cc19, not pushed): check.sh 405 passed, 1 skipped (owner-only real call); verify-foundation all passed. #5 and #6 closed with verification comments.
+- Open for the demo: the owner's real call (#4) with cost and latency recorded. Open for the full milestone: the probe (#8) and #7 (status section, SECURITY.md §5 deviation, whole-branch review).

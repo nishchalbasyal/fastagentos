@@ -172,3 +172,16 @@ async def test_review_session_has_no_workspace_and_feedback_review_role() -> Non
     assert (spec.model, spec.budget_usd, spec.max_turns) == ("review-model", Decimal("0.50"), 4)
     assert spec.output_schema is not None
     assert all(criterion in spec.prompt for criterion in CRITERIA)
+
+
+async def test_forbidden_content_skips_the_review() -> None:
+    secret_diff = (
+        b"diff --git a/app.py b/app.py\n+++ b/app.py\n+KEY = 'sk-ant-api03-supersecretvalue'\n"
+    )
+    agent, sessions, _, _ = service(repo=FakeRepo(diff=secret_diff), reviews=[])
+    result = await agent.evaluate(request())
+
+    assert result.verdict == "needs_changes"
+    assert "forbidden_content" in result.flags
+    assert "review_unavailable" not in result.flags
+    assert sessions.specs == []

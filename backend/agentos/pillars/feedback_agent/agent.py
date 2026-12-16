@@ -18,8 +18,10 @@ from agentos.pillars.feedback_agent.interface import (
     EvaluationConflictError,
     EvaluationRequest,
     EvaluationResult,
+    EvaluationView,
     Finding,
     Flag,
+    HumanFeedbackInput,
 )
 from agentos.pillars.feedback_agent.review import (
     REVIEW_OUTPUT_SCHEMA,
@@ -145,7 +147,14 @@ class FeedbackAgentService:
         facts = _Gathered()
         summary = await self._scope_and_diff(req, facts)
         await self._checks(req, facts)
-        if summary is not None and not facts.broke and not facts.violations:
+        # A likely secret is never sent to the model or stored in a Session; the verdict is
+        # already needs_changes, so the review is skipped.
+        if (
+            summary is not None
+            and not facts.broke
+            and not facts.violations
+            and not facts.forbidden_content
+        ):
             await self._review(req, summary, facts)
 
         verdict = synthesize(
@@ -196,6 +205,26 @@ class FeedbackAgentService:
             findings=record.findings,
             check_results=record.check_results,
         )
+
+    async def record_human_feedback(self, fb: HumanFeedbackInput) -> None:
+        async with self.bus.transaction() as transaction:
+            await self.store.save_human_feedback(new_id(), fb, transaction.session)
+            await transaction.record(
+                Event(
+                    type="feedback.human_feedback.recorded",
+                    actor=ACTOR,
+                    payload={
+                        "target": {"type": fb.target_type, "id": str(fb.target_id)},
+                        "rating": fb.rating,
+                    },
+                )
+            )
+
+    async def evaluation_view(self, evaluation_id: uuid.UUID) -> EvaluationView:
+        view = await self.store.view(evaluation_id)
+        if view is None:
+            raise LookupError(f"No evaluation {evaluation_id}.")
+        return view
 
     async def _scope_and_diff(self, req: EvaluationRequest, facts: _Gathered) -> DiffSummary | None:
         try:

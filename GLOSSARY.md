@@ -65,8 +65,25 @@ One bounded execution of an AI model: a **Specialist** working on a **Task**, or
 The total amount the user allows AgentOS to spend on one **Project**. It is the overall limit.
 
 **Cost limit**:
-The most one **Session** may spend. When a Session reaches it, the Session stops and AgentOS asks the user before spending more.
+The most one **Session** may spend. When a Session reaches it, the Session ends as "Cost limit reached" and AgentOS asks the user before spending more.
 _Avoid_: session budget
+
+**Checkpoint**:
+A saved point in a **Session**'s progress that work can be recovered from. When the Session works on a **Task**, the Checkpoint also saves the Task's code changes in its **Worktree**.
+_Avoid_: save point
+
+### Repository work
+
+**Worktree**:
+The separate working copy of the user's repository that one **Task** works in, on its own branch made from the **Integration branch**. The Task may change only its allowed files there.
+_Avoid_: workspace, sandbox (in product language)
+
+**Integration branch**:
+The branch, one per **Project**, where AgentOS merges each finished **Task**'s work. The user's own branch stays untouched until **Delivery**.
+
+**Delivery**:
+Moving the work merged into a **Project**'s **Integration branch** into the user's own branch. It happens only with the user's approval and never touches files the user is working on.
+_Avoid_: deploy, release, push
 
 ### Sharing agents
 

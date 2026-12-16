@@ -1,0 +1,26 @@
+{
+  "agent_version_id": "01890000-0000-7000-8000-000000000001",
+  "default_resources": {
+    "cpu": 1,
+    "disk_mb": 5120,
+    "gpu": "none",
+    "memory_mb": 2048,
+    "timeout_s": 1800
+  },
+  "model": "default",
+  "permissions_declared": {
+    "filesystem": {
+      "read": [
+        "workspace"
+      ]
+    }
+  },
+  "skills": [
+    "accessible-ui-components"
+  ],
+  "system_prompt": "Follow the task specification.\n\n## Skill: accessible-ui-components\nUse accessible components.\n\n## Workflow: implement-ui-task\n1. understand: Read the task.\n2. implement: Make changes.\n\n## Task\nTitle: Build button\nAcceptance criteria:\n- Keyboard accessible\nWrite paths: src/button.tsx\n",
+  "tools_requested": [
+    "Read",
+    "Edit"
+  ]
+}

@@ -467,3 +467,27 @@ Recorded in the plan instead: the switch from unit to integration tests for the 
   - renaming the implementation class;
   - removing the probe proxy's extra HTTP method handlers;
   - reading the SDK version in the probe from `pyproject.toml`.
+
+## M2.3 MultiAgent Manager
+
+**Status:** implementation and acceptance complete on the local `m2.3-multiagent-manager` branch. This branch is based on `1338ea6689e537efe8d9f1fdaeb88f7345060e91`, the merge-base with `main`; it has not been merged or pushed. Per the shared-file contract, this section is the only M2.3 change to this document; the global milestone summary remains for the controller to reconcile at integration.
+
+The milestone implements package validation and approved staged installation, Agent version registration, deterministic Roster proposals and recruitment, fixed-concurrency admission, atomic assignment/release, and deterministic WorkerSpec assembly and retirement. Packages are statically checked not to import private storage models or name class-P tables in `text()` SQL. WorkerSpec uses the abstract model tier; concrete model mapping remains outside M2.3.
+
+**Verified commands** (all run with the isolated M2.3 test and verification Compose project/port variables):
+
+| Command | Result |
+|---|---|
+| `uv run pytest tests/unit/pillars/multi_agent_manager tests/unit/services/packages tests/integration/test_m23_migrations.py tests/integration/test_multi_agent_manager.py -q` | 71 passed |
+| `bash scripts/check.sh` | All checks passed; 406 tests passed |
+| `bash scripts/verify-foundation.sh` | `ALL CHECKS PASSED` |
+
+Migration `0003` upgrades and downgrades successfully on a fresh test database; all 6 tests in `tests/integration/test_m23_migrations.py` pass. On this branch it descends from `0001`, as required by the parallel-development contract; the controller re-chains it during integration.
+
+**Deferred foreign keys:** M2.3 uses FKs only to M2.1 `projects` and its own Agent/package tables. `events.task_id`, `events.agent_instance_id`, and `events.session_id` remain unbound UUIDs; the Task, Agent instance, and Session links are deferred to the controller's link migration `0005` or the owning milestone, per ADR 0013. No FK is added to another parallel Pillar's tables.
+
+**Admission until M2.8 (controller ruling 2026-12-16):** admission is the in-transaction fixed-concurrency policy. Inside the assignment transaction, after the project advisory lock, the manager counts `working` instances and calls the pure `decide_admission(request, working_count, project_limit)`. The limit is `project_max_concurrency` or 3. `ResourceRequest`, `AdmissionDecision` and the `ResourceAdmission` Protocol are unchanged and not implemented in M2.3; the Resource & Device Manager takes over `request_admission` in M2.8. The policy returns only `launch` or `queue`; `reject` comes from the manager when no enabled active version exists for the role, and `reduce` first appears with the M2.8 resource model. So the plan's `test_reject_reduce_and_queue_decisions_preserve_instance_state` became `test_queue_decision_preserves_request_and_has_no_allocation`, and the reject path is covered by `test_assignment_skips_other_roles_and_disabled_versions`.
+
+**Controller review (2026-12-16):** `scripts/check.sh` 406 passed (3 import contracts kept) and `verify-foundation.sh` passed, re-run on review ports. 58 of the plan's 60 test names exist; the other two are covered as described above and in Task 4b. Four protections were broken on purpose and each failed its tests: no advisory lock (2 failed), a trigger that allows content edits (1 failed), installing without validating the staged copy (1 failed), and the packages service importing a class-P model (1 failed).
+
+**Open decisions and deferrals:** the per-role concrete model mapping/host-mode decision remains open (see §7, decision 7); M2.6 owns tier-to-model mapping. Availability tracking (failure counts, budget exhaustion, disabled-version suspension, and replay deduplication) is deferred. The schema's `provisioning` default is retained as specified in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md); M2.3 recruitment explicitly creates `idle` instances, and provisioning lifecycle belongs to M2.7.

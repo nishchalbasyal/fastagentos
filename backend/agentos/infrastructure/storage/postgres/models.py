@@ -7,6 +7,7 @@ from decimal import Decimal
 from sqlalchemy import (
     CHAR,
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     UniqueConstraint,
+    desc,
     func,
     text,
 )
@@ -210,4 +212,163 @@ class CheckpointRow(Base):
     turns: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+# --- M2.3 MultiAgent Manager ---
+
+
+class AgentRow(Base):
+    __tablename__ = "agents"
+    __table_args__ = (
+        CheckConstraint("origin IN ('builtin', 'local', 'installed')", name="origin"),
+        UniqueConstraint("slug", name="uq_agents_slug"),
+        Index(
+            "ix_agents_role_enabled",
+            "role",
+            postgresql_where=text("enabled"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    slug: Mapped[str] = mapped_column(Text, nullable=False)
+    display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    origin: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class PackageInstallationRow(Base):
+    __tablename__ = "package_installations"
+    __table_args__ = (
+        CheckConstraint("source IN ('builtin', 'file', 'hub')", name="source"),
+        CheckConstraint(
+            "status IN ('installed', 'superseded', 'rolled_back', 'uninstalled')",
+            name="status",
+        ),
+        UniqueConstraint(
+            "package_id",
+            "version",
+            "digest_sha256",
+            name="uq_package_installations_package_version_digest",
+        ),
+        Index(
+            "ix_package_installations_package_installed_at",
+            "package_id",
+            desc("installed_at"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    package_id: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    source_ref: Mapped[str | None] = mapped_column(Text)
+    digest_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    hub_verification: Mapped[str | None] = mapped_column(Text)
+    manifest: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    installed_path: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'installed'"))
+    installed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentVersionRow(Base):
+    __tablename__ = "agent_versions"
+    __table_args__ = (
+        CheckConstraint("source IN ('builtin', 'improvement', 'package', 'manual')", name="source"),
+        CheckConstraint("status IN ('active', 'disabled')", name="status"),
+        UniqueConstraint("agent_id", "version", name="uq_agent_versions_agent_version"),
+        Index(
+            "ix_agent_versions_agent_created_at",
+            "agent_id",
+            desc("created_at"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    agent_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agents.id", ondelete="RESTRICT"), nullable=False
+    )
+    version: Mapped[str] = mapped_column(Text, nullable=False)
+    parent_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agent_versions.id")
+    )
+    instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    definition: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    permissions: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    package_installation_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("package_installations.id", ondelete="SET NULL"),
+    )
+    changelog: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'active'"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class AgentSkillRow(Base):
+    __tablename__ = "agent_skills"
+    __table_args__ = (
+        UniqueConstraint(
+            "agent_version_id",
+            "name",
+            name="uq_agent_skills_version_name",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    agent_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agent_versions.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+
+
+class AgentInstanceRow(Base):
+    __tablename__ = "agent_instances"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('provisioning', 'idle', 'working', 'suspended', 'retired')",
+            name="status",
+        ),
+        Index("ix_agent_instances_project_status", "project_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agent_versions.id", ondelete="RESTRICT"), nullable=False
+    )
+    display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'provisioning'"))
+    budget_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    spent_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, server_default=text("0")
+    )
+    consecutive_failures: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("0")
+    )
+    unavailable_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )

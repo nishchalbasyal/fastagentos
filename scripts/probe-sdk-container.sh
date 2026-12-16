@@ -120,6 +120,8 @@ async def probe() -> None:
     )
     started = time.perf_counter()
     chunks = 0
+    first_delta_at = None
+    result_at = None
     result_seen = False
     async for message in query(
         prompt="Write a friendly greeting of at least forty words.",
@@ -135,16 +137,27 @@ async def probe() -> None:
                 and delta["text"]
             ):
                 chunks += 1
+                if first_delta_at is None:
+                    first_delta_at = time.monotonic()
         if hasattr(message, "subtype") and hasattr(message, "is_error"):
             result_seen = True
+            result_at = time.monotonic()
             if message.is_error:
                 raise RuntimeError("The SDK returned an error result")
+            break
     latency_ms = (time.perf_counter() - started) * 1000
     if not result_seen:
         raise RuntimeError("The SDK returned no result")
     if chunks < 2:
         raise RuntimeError("The SDK returned fewer than two streaming text chunks")
-    print(f"stream_chunks={chunks} latency_ms={latency_ms:.0f}")
+    if first_delta_at is None or result_at is None or result_at <= first_delta_at:
+        raise RuntimeError("Text deltas did not arrive before the result")
+    stream_gap_ms = (result_at - first_delta_at) * 1000
+    print(
+        f"stream_chunks={chunks} latency_ms={latency_ms:.0f} "
+        f"first_text_delta_monotonic={first_delta_at:.6f} "
+        f"result_monotonic={result_at:.6f} stream_gap_ms={stream_gap_ms:.3f}"
+    )
 
 
 try:

@@ -4,6 +4,7 @@
 import argparse
 import hmac
 import http.client
+from http import HTTPStatus
 import json
 import os
 import ssl
@@ -11,6 +12,7 @@ import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
 _UPSTREAM_HOST = "api.anthropic.com"
@@ -54,8 +56,31 @@ class _ProbeHandler(BaseHTTPRequestHandler):
     def do_PATCH(self) -> None:
         self._forward()
 
+    def do_HEAD(self) -> None:
+        self._forward()
+
+    def do_OPTIONS(self) -> None:
+        self._forward()
+
+    def do_CONNECT(self) -> None:
+        self._forward()
+
+    def do_TRACE(self) -> None:
+        self._forward()
+
     def log_message(self, format: str, *args: object) -> None:
         return
+
+    def send_error(
+        self,
+        code: int,
+        message: str | None = None,
+        explain: str | None = None,
+    ) -> None:
+        if code == HTTPStatus.NOT_IMPLEMENTED:
+            self._respond(403, b"Forbidden")
+            return
+        super().send_error(code, message, explain)
 
     def _write_log(self, status: int) -> None:
         path = urlsplit(self.path).path
@@ -72,7 +97,13 @@ class _ProbeHandler(BaseHTTPRequestHandler):
         self._write_log(status)
 
     def _forward(self) -> None:
-        expected = f"Bearer {self.server.proxy_token}"
+        allowed_paths = {"/v1/messages", "/v1/messages/count_tokens"}
+        if self.command != "POST" or urlsplit(self.path).path not in allowed_paths:
+            self._respond(403, b"Forbidden")
+            return
+
+        server = cast(_ProbeServer, self.server)
+        expected = f"Bearer {server.proxy_token}"
         provided = self.headers.get("Authorization", "")
         if not hmac.compare_digest(provided, expected):
             self._respond(401, b"Unauthorized")
@@ -107,7 +138,7 @@ class _ProbeHandler(BaseHTTPRequestHandler):
         for name, value in self.headers.items():
             if name.lower() not in excluded:
                 headers[name] = value
-        headers["x-api-key"] = self.server.api_key
+        headers["x-api-key"] = server.api_key
 
         connection = http.client.HTTPSConnection(_UPSTREAM_HOST, timeout=120)
         response_started = False
@@ -123,7 +154,7 @@ class _ProbeHandler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             response_started = True
-            while chunk := response.read(64 * 1024):
+            while chunk := response.read1(64 * 1024):
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except (http.client.HTTPException, OSError, ssl.SSLError):

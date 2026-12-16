@@ -50,11 +50,33 @@ An **Agent version** given a seat on one **Project**. It can have its own option
 An **Agent** that does a project's hands-on work in a role, such as Frontend Developer or QA Engineer.
 _Avoid_: worker (in product language)
 
+**Capability**:
+A skill a **Specialist** declares and a **Task** requires, such as react or api-design. It says what the Specialist can do, never what it is allowed to do.
+_Avoid_: skill (a skill is instructions inside an **Agent package**), permission
+
+**Tool permission**:
+An action a **Session** is allowed to perform, such as writing files or running commands. It is granted per Session and never follows from a **Capability**.
+_Avoid_: capability
+
 **Workforce**:
 All the **Specialists** installed and available on the user's computer.
 
 **Roster**:
 The **Specialists** selected for one **Project**. The user approves it together with the **Plan**.
+
+### Models and runtimes
+
+**Model provider**:
+A company or service that serves AI models, such as Anthropic or OpenAI, and decides how users may sign in to use them.
+_Avoid_: vendor, backend
+
+**Agent runtime**:
+The program that runs an AI model's working loop and tools for one **Session**, such as the Claude Agent SDK. It is not the model, and it is not an **Agent**.
+_Avoid_: harness, engine
+
+**Model tier**:
+A class of model (fast, default or deep) that an **Agent version** or a **Pillar** asks for. Each **Model provider** maps a tier to one of its models.
+_Avoid_: model name (in plans and packages)
 
 ### Running and spending
 

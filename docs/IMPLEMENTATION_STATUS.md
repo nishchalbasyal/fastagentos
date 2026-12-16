@@ -405,9 +405,17 @@ The test's Cost limit is $0.10 with 3 turns. The cost is recorded, not asserted 
 
 ### SDK-in-container probe (#8, plan Task 7)
 
-**Not run yet.** It may complete after the merge. Command (owner only): `AGENTOS_PROBE_SDK_CONTAINER=1 bash scripts/probe-sdk-container.sh`.
+**Passed** (owner, 2026-12-16, own terminal): `AGENTOS_PROBE_SDK_CONTAINER=1 bash scripts/probe-sdk-container.sh`
 
-To record: pass or fail, `stream_chunks`, `latency_ms` and `stream_gap_ms`. A gap near 0 ms means the stream was buffered rather than streamed.
+| Result | `stream_chunks` | `latency_ms` | `stream_gap_ms` | Image | SDK |
+|---|---|---|---|---|---|
+| PASSED | 22 | 2108 | 965.719 | `python:3.13-slim` (linux/arm64) | `claude-agent-sdk` 0.2.195 |
+
+The gap of almost one second shows real streaming, not a buffered reply. The proxy forwarded two `POST /v1/messages` (200) and refused the CLI's `HEAD /api/hello` (403). The key stayed on the host: the container received only the proxy URL and a one-time proxy token.
+
+Two earlier runs that day found two probe bugs, both fixed with tests before this run: the proxy's port file had no final newline, so the probe exited silently (5d68c7b); and the container's stdin was closed, so the SDK never ran but the probe still printed "passed" (7beaa69). The probe now fails unless the container prints its measurement.
+
+Known noise: after the result the SDK prints `RuntimeError: aclose(): asynchronous generator is already running`. The probe stops reading at the result, and the SDK complains while closing its generator; the exit code and the measurement are unaffected.
 
 ### SDK pin re-check
 

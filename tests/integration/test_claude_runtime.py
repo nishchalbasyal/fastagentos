@@ -4,7 +4,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from jsonschema import validate  # type: ignore[import-untyped]
 
 from agentos.infrastructure.runtime import RuntimeRequest, RuntimeResult
 from agentos.infrastructure.runtime.claude import ClaudeRuntime
@@ -46,6 +45,7 @@ async def test_real_structured_output_within_budget(tmp_path: Path) -> None:
     assert isinstance(result, RuntimeResult)
     assert result.status == "completed"
     assert result.structured_output is not None
-    validate(instance=result.structured_output, schema=schema)
+    assert set(result.structured_output) == {"answer"}
+    assert isinstance(result.structured_output["answer"], str)
     assert result.cost_usd > 0
     print(f"cost_usd={result.cost_usd} latency_ms={latency_ms:.0f}")

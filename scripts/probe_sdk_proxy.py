@@ -4,12 +4,12 @@
 import argparse
 import hmac
 import http.client
-from http import HTTPStatus
 import json
 import os
 import ssl
 import subprocess
 import sys
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast

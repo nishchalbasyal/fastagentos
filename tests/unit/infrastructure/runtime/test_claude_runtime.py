@@ -319,3 +319,15 @@ async def test_runtime_refuses_existing_session_files(
         await _collect(ClaudeRuntime(tmp_path), request)
 
     assert calls == []
+
+
+async def test_runtime_rejects_resume_until_m2_10(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _mock_query(monkeypatch, [_result()])
+    request = _request(tmp_path).model_copy(update={"resume_sdk_session_id": "sdk-previous"})
+
+    with pytest.raises(ValueError, match="resume"):
+        await _collect(ClaudeRuntime(tmp_path), request)
+
+    assert calls == []

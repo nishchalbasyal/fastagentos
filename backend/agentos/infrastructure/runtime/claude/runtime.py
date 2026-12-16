@@ -23,6 +23,8 @@ class ClaudeRuntime:
         self._sessions_root = root.resolve() / "sessions"
 
     async def run(self, request: RuntimeRequest) -> AsyncIterator[RuntimeEvent]:
+        if request.resume_sdk_session_id is not None:
+            raise ValueError("SDK session resume is not supported until M2.10")
         if self._sessions_root.is_symlink():
             raise ValueError("sessions root must not be a symlink")
         self._sessions_root.mkdir(mode=0o700, parents=True, exist_ok=True)

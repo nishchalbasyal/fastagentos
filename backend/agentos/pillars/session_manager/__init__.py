@@ -11,7 +11,6 @@ from agentos.pillars.session_manager.interface import (
     SessionView,
     WorkspaceSnapshotter,
 )
-from agentos.pillars.session_manager.manager import SessionManager as SessionManagerImpl
 
 __all__ = [
     "CheckpointId",
@@ -19,7 +18,6 @@ __all__ = [
     "RecoveryOutcome",
     "SessionHandle",
     "SessionManager",
-    "SessionManagerImpl",
     "SessionResult",
     "SessionSpec",
     "SessionView",

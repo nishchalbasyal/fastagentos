@@ -325,7 +325,7 @@ async def test_session_started_completed_events_use_session_identity(
         "reason": "completed",
         "checkpoint_id": None,
         "cost_usd": "0.25",
-        "turns": "2",
+        "turns": 2,
     }
 
 
@@ -758,3 +758,44 @@ async def test_sdk_session_id_from_result_is_stored(
         row = await session.get(SessionRow, handle.session_id)
     assert row is not None
     assert row.sdk_session_id == "sdk-new-session-id"
+
+
+async def test_session_becomes_active_while_its_run_is_in_progress(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = FakeRuntime([Hang()])
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+    handle = await manager.start(make_spec(project_id))
+    await runtime.hanging.wait()
+
+    view = await manager.session_view(handle.session_id)
+
+    assert view.status == "active"
+    await manager.interrupt(handle.session_id, "test_cleanup")
+    assert (await manager.wait(handle.session_id)).status == "interrupted"
+
+
+async def test_started_and_checkpointed_events_carry_session_id_and_role(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = FakeRuntime([Hang()])
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+    handle = await manager.start(make_spec(project_id))
+    await runtime.hanging.wait()
+    checkpoint_id = await manager.checkpoint(handle.session_id, "progress")
+    await manager.interrupt(handle.session_id, "test_cleanup")
+
+    events = {event.type: event for event in await bus.replay()}
+
+    assert events["session.started"].payload == {
+        "session_id": str(handle.session_id),
+        "role": "worker",
+    }
+    assert events["session.checkpointed"].payload == {
+        "session_id": str(handle.session_id),
+        "role": "worker",
+        "checkpoint_id": str(checkpoint_id),
+        "reason": "progress",
+    }

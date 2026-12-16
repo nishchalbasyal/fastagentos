@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, cast, get_args
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -35,9 +35,7 @@ from agentos.pillars.session_manager.interface import (
     WorkspaceSnapshotter,
 )
 
-_CHECKPOINT_REASONS = frozenset(
-    {"pre_compact", "progress", "interval", "suspend", "completion", "manual"}
-)
+_CHECKPOINT_REASONS = frozenset(get_args(CheckpointReason))
 _SAFE_REASON = re.compile(r"[a-z][a-z0-9_]*(?::[A-Za-z][A-Za-z0-9_]*)?\Z")
 _SAFE_ERROR_KIND = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -105,7 +103,7 @@ class SessionManager:
                     task_id=spec.task_id,
                     agent_instance_id=spec.agent_instance_id,
                     session_id=session_id,
-                    payload={},
+                    payload={"session_id": str(session_id), "role": spec.role},
                 )
             )
 
@@ -200,6 +198,8 @@ class SessionManager:
                     "session.checkpointed",
                     row,
                     {
+                        "session_id": str(row.id),
+                        "role": row.role,
                         "checkpoint_id": str(checkpoint_id),
                         "reason": reason,
                     },
@@ -285,6 +285,7 @@ class SessionManager:
                 )
                 if row.status not in {"starting", "active"}:
                     return self._result_from_row(row, latest_checkpoint)
+                row.status = "active"
             try:
                 result = await asyncio.wait_for(
                     self._consume_runtime(request, state), timeout=spec.timeout_s
@@ -491,7 +492,7 @@ class SessionManager:
                 "reason": reason,
                 "checkpoint_id": str(checkpoint_id) if checkpoint_id else None,
                 "cost_usd": str(cost_usd),
-                "turns": str(turns),
+                "turns": turns,
             },
         )
 

@@ -93,6 +93,8 @@ class PostgresRepoStore:
             row.status = workspace.status
             if workspace.status == "integrated" and row.integrated_at is None:
                 row.integrated_at = datetime.now(UTC)
+            if workspace.status == "removed" and row.removed_at is None:
+                row.removed_at = datetime.now(UTC)
 
     async def workspace(
         self, workspace_id: uuid.UUID, session: AsyncSession | None = None

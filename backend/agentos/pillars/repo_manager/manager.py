@@ -25,6 +25,7 @@ from agentos.pillars.repo_manager.interface import (
     DiffSummary,
     FileOverlap,
     IntegrationResult,
+    ReconcileReport,
     RepoInspection,
     RepositoryRef,
     ScopeReport,
@@ -468,9 +469,222 @@ class RepoManagerService:
             await transaction.record(event)
         return IntegrationResult(status="delivered", commit=delivered_commit)
 
+    async def remove_workspace(self, workspace_id: uuid.UUID) -> Workspace:
+        workspace = await self.store.workspace(workspace_id)
+        if workspace is None:
+            raise ValueError(f"Workspace {workspace_id} does not exist.")
+        repository = await self.store.repository(workspace.repository_id)
+        if repository is None:
+            raise ValueError(f"Repository {workspace.repository_id} does not exist.")
+        self._validate_managed_workspace_path(workspace.path)
+        if workspace.status == "removed":
+            return workspace
+
+        if workspace.path.exists():
+            self.git.run(
+                repository.path,
+                ["worktree", "remove", "--", str(workspace.path)],
+            )
+        else:
+            self.git.run(repository.path, ["worktree", "prune", "--expire=now"])
+
+        updated = replace(workspace, status="removed")
+        event = Event(
+            type="repo.workspace.removed",
+            actor="repo_manager",
+            project_id=repository.project_id,
+            task_id=workspace.task_id,
+            payload={
+                "workspace_id": str(workspace.id),
+                "branch": workspace.branch,
+                "head_commit": workspace.head_commit,
+            },
+        )
+        async with self.bus.transaction() as transaction:
+            await self.store.save_workspace(updated, transaction.session)
+            await transaction.record(event)
+        return updated
+
+    async def reconcile(self, repository_id: uuid.UUID) -> ReconcileReport:
+        repository = await self.store.repository(repository_id)
+        if repository is None:
+            raise ValueError(f"Repository {repository_id} does not exist.")
+        if repository.integration_branch is None:
+            raise ValueError(f"Repository {repository_id} has no integration branch.")
+
+        workspaces = await self.store.workspaces_for_repository(repository_id)
+        workspaces_by_path: dict[Path, Workspace] = {}
+        for workspace in workspaces:
+            path = self._validate_managed_workspace_path(workspace.path)
+            workspaces_by_path[path] = workspace
+
+        repo_path = repository.path.resolve(strict=True)
+        worktree_records = self._worktree_records(repo_path)
+        recreated: list[uuid.UUID] = []
+        orphans: list[Path] = []
+        missing_active: list[Workspace] = []
+        prune_needed = False
+
+        for worktree_path, branch_ref in worktree_records:
+            if worktree_path == repo_path:
+                continue
+            registered_workspace = workspaces_by_path.get(worktree_path)
+            if registered_workspace is None:
+                orphans.append(worktree_path)
+                if self._path_is_within_root(worktree_path, self.workspaces_root) and (
+                    worktree_path.exists()
+                ):
+                    self.git.run(
+                        repo_path,
+                        ["worktree", "remove", "--", str(worktree_path)],
+                    )
+                else:
+                    prune_needed = True
+                continue
+            if registered_workspace.status == "active":
+                expected_branch = f"refs/heads/{registered_workspace.branch}"
+                if branch_ref != expected_branch:
+                    raise GitError(
+                        f"Registered Worktree {worktree_path} is on {branch_ref!r}, "
+                        f"expected {expected_branch!r}."
+                    )
+            elif not worktree_path.exists():
+                prune_needed = True
+
+        for workspace in workspaces:
+            if workspace.status != "active":
+                continue
+            path = workspace.path.resolve()
+            is_registered = any(record_path == path for record_path, _ in worktree_records)
+            if path.exists() and not is_registered:
+                raise GitError(f"Registered Worktree path {path} is not registered with Git.")
+            if not path.exists():
+                task_ref = f"refs/heads/{workspace.branch}"
+                task_tip = self._resolve_ref(repo_path, task_ref)
+                expected_tip = workspace.head_commit or workspace.base_commit
+                if task_tip != expected_tip:
+                    raise GitError(
+                        f"Cannot recreate Worktree {workspace.id}: task branch tip "
+                        f"{task_tip} differs from stored snapshot {expected_tip}."
+                    )
+                missing_active.append(workspace)
+                prune_needed = True
+
+        if prune_needed:
+            self.git.run(repo_path, ["worktree", "prune", "--expire=now"])
+
+        for workspace in missing_active:
+            path = workspace.path.resolve()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            task_ref = f"refs/heads/{workspace.branch}"
+            self.git.run(
+                repo_path,
+                ["worktree", "add", "--", str(path), task_ref],
+            )
+            self.git.run(path, ["symbolic-ref", "--end-of-options", "HEAD", task_ref])
+            recreated.append(workspace.id)
+
+        integration_ref = f"refs/heads/{repository.integration_branch}"
+        self._resolve_ref(repo_path, integration_ref)
+        stored_branches = {workspace.branch for workspace in workspaces}
+        checked_out_branches = {
+            branch_ref
+            for _, branch_ref in self._worktree_records(repo_path)
+            if branch_ref is not None
+        }
+        deleted_branches: list[str] = []
+        kept_branches: list[str] = []
+        for task_ref, task_tip in self._task_branch_refs(repo_path, repository.integration_branch):
+            task_branch = task_ref.removeprefix("refs/heads/")
+            if task_branch in stored_branches:
+                continue
+            checked_out = task_ref in checked_out_branches
+            ancestor = self.git.run_process(
+                repo_path,
+                [
+                    "merge-base",
+                    "--is-ancestor",
+                    "--end-of-options",
+                    task_ref,
+                    integration_ref,
+                ],
+            )
+            if ancestor.returncode == 0:
+                if checked_out:
+                    kept_branches.append(task_branch)
+                else:
+                    self.git.run(
+                        repo_path,
+                        ["update-ref", "-d", "--end-of-options", task_ref, task_tip],
+                    )
+                    deleted_branches.append(task_branch)
+            elif ancestor.returncode == 1:
+                kept_branches.append(task_branch)
+            else:
+                stderr = os.fsdecode(ancestor.stderr).strip()
+                raise GitError(f"Could not check orphan branch ancestry: {stderr}")
+
+        return ReconcileReport(
+            recreated_workspaces=tuple(sorted(recreated)),
+            orphan_worktrees=tuple(sorted(set(orphans))),
+            deleted_branches=tuple(sorted(deleted_branches)),
+            kept_branches=tuple(sorted(kept_branches)),
+        )
+
     def _ref_exists(self, repo_path: Path, ref: str) -> bool:
         output = self.git.run(repo_path, ["for-each-ref", "--format=%(refname)", ref])
         return os.fsdecode(output).strip() == ref
+
+    def _worktree_records(self, repo_path: Path) -> list[tuple[Path, str | None]]:
+        output = self.git.run(repo_path, ["worktree", "list", "--porcelain", "-z"])
+        records: list[tuple[Path, str | None]] = []
+        worktree_path: Path | None = None
+        branch_ref: str | None = None
+        for field in output.split(b"\0"):
+            if field.startswith(b"worktree "):
+                if worktree_path is not None:
+                    records.append((worktree_path.resolve(), branch_ref))
+                worktree_path = Path(os.fsdecode(field.removeprefix(b"worktree ")))
+                branch_ref = None
+            elif field.startswith(b"branch "):
+                branch_ref = os.fsdecode(field.removeprefix(b"branch "))
+        if worktree_path is not None:
+            records.append((worktree_path.resolve(), branch_ref))
+        return records
+
+    def _task_branch_refs(self, repo_path: Path, integration_branch: str) -> list[tuple[str, str]]:
+        parts = integration_branch.split("/")
+        if (
+            len(parts) != 3
+            or parts[0] != "agentos"
+            or parts[2] != "integration"
+            or _SLUG_PATTERN.fullmatch(parts[1]) is None
+        ):
+            raise ValueError("Stored integration branch has an invalid format.")
+        prefix = f"refs/heads/agentos/{parts[1]}/task-"
+        output = self.git.run(
+            repo_path,
+            ["for-each-ref", "--format=%(refname)%00%(objectname)", f"{prefix}*"],
+        )
+        branches: list[tuple[str, str]] = []
+        for line in output.splitlines():
+            ref, separator, commit = line.partition(b"\0")
+            if not separator:
+                raise GitError("Git returned malformed task branch metadata.")
+            branches.append((os.fsdecode(ref), os.fsdecode(commit)))
+        return branches
+
+    def _validate_managed_workspace_path(self, path: Path) -> Path:
+        resolved = path.resolve()
+        if not self._path_is_within_root(resolved, self.workspaces_root):
+            raise ValueError(f"Worktree path {path} is outside the managed workspaces root.")
+        return resolved
+
+    @staticmethod
+    def _path_is_within_root(path: Path, root: Path) -> bool:
+        canonical_path = path.resolve()
+        canonical_root = root.resolve()
+        return canonical_path != canonical_root and canonical_root in canonical_path.parents
 
     def _dirty_files(self, repo_path: Path) -> dict[str, list[str]]:
         result: dict[str, list[str]] = {"staged": [], "unstaged": [], "untracked": []}

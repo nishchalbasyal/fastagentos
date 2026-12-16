@@ -124,10 +124,28 @@ class GitRunner:
             path_count = 2 if status[:1] in {b"R", b"C"} else 1
             paths.extend(os.fsdecode(path) for path in records[index : index + path_count])
             index += path_count
+        paths.extend(self._untracked_paths(repo_path))
         return paths
 
     def diff_bytes(self, repo_path: Path, base_ref: str) -> bytes:
-        return self.run(repo_path, ["diff", "--binary", base_ref, "--"])
+        patches = [self.run(repo_path, ["diff", "--binary", base_ref, "--"])]
+        for path in self._untracked_paths(repo_path):
+            result = self.run_process(
+                repo_path,
+                ["diff", "--no-index", "--binary", "--", "/dev/null", path],
+            )
+            if result.returncode not in {0, 1}:
+                stderr = os.fsdecode(result.stderr).strip()
+                raise GitError(f"Git could not diff untracked file {path!r}: {stderr}")
+            patches.append(result.stdout)
+        return b"".join(patches)
+
+    def _untracked_paths(self, repo_path: Path) -> list[str]:
+        output = self.run(
+            repo_path,
+            ["ls-files", "--others", "--exclude-standard", "-z", "--"],
+        )
+        return sorted(os.fsdecode(path) for path in output.split(b"\0") if path)
 
 
 def validate_base_branch_name(branch: str, runner: GitRunner | None = None) -> str:

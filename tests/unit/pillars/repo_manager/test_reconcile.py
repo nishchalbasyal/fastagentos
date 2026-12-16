@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agentos.pillars.repo_manager.git import GitRunner
+from agentos.pillars.repo_manager.git import GitError, GitRunner
 from agentos.pillars.repo_manager.manager import RepoManagerService
 from tests.repo_manager_fixtures import fixture_git, hostile_repo
 from tests.unit.pillars.repo_manager.fakes import FakeApprovals, FakeEventBus, InMemoryRepoStore
@@ -71,6 +71,27 @@ async def test_remove_workspace_keeps_task_branch(tmp_path: Path) -> None:
     await service.remove_workspace(workspace_id)
 
     assert fixture_git(repo, "rev-parse", f"refs/heads/{workspace.branch}").decode().strip() == head
+    assert_no_markers(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_remove_workspace_preserves_uncommitted_changes(tmp_path: Path) -> None:
+    repo, _, service, store, bus, workspace_id = await setup_workspace(tmp_path)
+    workspace = await store.workspace(workspace_id)
+    assert workspace is not None
+    changed_file = workspace.path / "src" / "task.py"
+    changed_file.write_text("unsaved change\n", encoding="utf-8")
+    task_tip = fixture_git(repo, "rev-parse", f"refs/heads/{workspace.branch}")
+
+    with pytest.raises(GitError):
+        await service.remove_workspace(workspace_id)
+
+    saved = await store.workspace(workspace_id)
+    assert workspace.path.exists()
+    assert changed_file.read_text(encoding="utf-8") == "unsaved change\n"
+    assert saved is not None and saved.status == "active"
+    assert fixture_git(repo, "rev-parse", f"refs/heads/{workspace.branch}") == task_tip
+    assert bus.events == []
     assert_no_markers(tmp_path)
 
 

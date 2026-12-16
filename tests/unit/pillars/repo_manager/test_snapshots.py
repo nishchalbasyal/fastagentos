@@ -127,6 +127,23 @@ async def test_verify_scope_reports_exact_out_of_scope_paths(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_verify_scope_reports_untracked_out_of_scope_file(tmp_path: Path) -> None:
+    _, service, store, bus, workspace_id = await make_workspace(tmp_path)
+    workspace = await store.workspace(workspace_id)
+    assert workspace is not None
+    outside_path = workspace.path / "docs" / "new.md"
+    outside_path.write_text("untracked outside scope\n", encoding="utf-8")
+
+    report = await service.verify_scope(workspace_id)
+
+    assert report.violations == ("docs/new.md",)
+    assert len(bus.events) == 1
+    assert bus.events[0].type == "repo.scope.violated"
+    assert bus.events[0].payload["paths"] == ["docs/new.md"]
+    assert_no_markers(tmp_path)
+
+
+@pytest.mark.asyncio
 async def test_scope_check_checks_both_sides_of_rename(tmp_path: Path) -> None:
     _, service, store, _bus, first_id = await make_workspace(tmp_path)
     first = await store.workspace(first_id)
@@ -162,6 +179,21 @@ async def test_diff_returns_exact_changed_paths_with_unusual_names(tmp_path: Pat
 
 
 @pytest.mark.asyncio
+async def test_diff_includes_untracked_file_and_contents(tmp_path: Path) -> None:
+    _, service, store, _bus, workspace_id = await make_workspace(tmp_path)
+    workspace = await store.workspace(workspace_id)
+    assert workspace is not None
+    new_path = workspace.path / "src" / "new file.py"
+    new_path.write_text("untracked diff contents\n", encoding="utf-8")
+
+    summary = await service.diff(workspace_id)
+
+    assert summary.paths == ("src/new file.py",)
+    assert b"untracked diff contents" in summary.diff
+    assert_no_markers(tmp_path)
+
+
+@pytest.mark.asyncio
 async def test_overlapping_changes_identifies_shared_file(tmp_path: Path) -> None:
     _, service, store, _bus, first_id = await make_workspace(tmp_path)
     first = await store.workspace(first_id)
@@ -176,5 +208,23 @@ async def test_overlapping_changes_identifies_shared_file(tmp_path: Path) -> Non
 
     assert len(overlaps) == 1
     assert overlaps[0].path == "src/shared.py"
+    assert set(overlaps[0].workspace_ids) == {first_id, second.id}
+    assert_no_markers(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_overlapping_changes_includes_shared_untracked_file(tmp_path: Path) -> None:
+    _, service, store, _bus, first_id = await make_workspace(tmp_path)
+    first = await store.workspace(first_id)
+    assert first is not None
+    second_task_id = uuid.UUID("33333333-3333-7333-8333-333333333333")
+    second = await service.create_workspace(PROJECT_ID, second_task_id, ["src"])
+    (first.path / "src" / "new.py").write_text("first\n", encoding="utf-8")
+    (second.path / "src" / "new.py").write_text("second\n", encoding="utf-8")
+
+    overlaps = await service.overlapping_changes([first_id, second.id])
+
+    assert len(overlaps) == 1
+    assert overlaps[0].path == "src/new.py"
     assert set(overlaps[0].workspace_ids) == {first_id, second.id}
     assert_no_markers(tmp_path)

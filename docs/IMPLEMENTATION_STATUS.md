@@ -2,10 +2,10 @@
 
 This document is the **source of truth** for what exists. Every claim below is backed by a file in the repository or by a command whose output is recorded in §10. Anything not listed as implemented is **planned only**.
 
-- **Last updated:** 2026-12-15
+- **Last updated:** 2026-12-16
 - **Phase:** 1 (architecture and foundation): **complete**
-- **Phase 2:** in progress. **M2.1 Foundation: complete** (2026-12-15), on branch `m2.1-foundation` (not merged to `main`)
-- **Next milestone:** M2.2 Session Manager ([NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md)); no plan written yet
+- **Phase 2:** in progress. **M2.1 Foundation: complete** (2026-12-15), merged to `main` (b27590c)
+- **Next milestones:** M2.2 Session Manager, M2.3 MultiAgent Manager and M2.4 Repo Manager, built in parallel on separate branches. Their plans are drafted and reviewed, not yet committed ([NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md))
 
 ## 1. Current state in one paragraph
 
@@ -16,13 +16,13 @@ The repository holds:
 - one reference agent package with integrity checksums;
 - a verification script that tests all of the above.
 
-Since M2.1 (branch `m2.1-foundation`) it also holds the Python backend foundation:
+Since M2.1 it also holds the Python backend foundation:
 - the `agentos` package (`backend/agentos/`): settings, UUIDv7 ids, errors and a clock (`core`); an async PostgreSQL engine; the `EventBus` with transactional persistence; and `agentos serve` with `GET /api/health`;
 - the first Alembic migration (`projects`, `events`, `user_settings`), with an append-only `events` table;
 - 335 tests (unit and integration) and `scripts/check.sh` (ruff, mypy, import-linter, doc links, pytest);
 - import-linter rules for the module layers, the SDK boundary and the Docker boundary ([ADR 0012](decisions/0012-python-tooling-and-ids.md)).
 
-There is **still no web app, no pillar and no agent running**. Phase 1 is one commit on `main`; M2.1 is local only, not pushed.
+There is **still no web app, no pillar and no agent running**. Phase 1 and M2.1 are both on `main`.
 
 ## 2. Completed in Phase 1
 
@@ -157,7 +157,7 @@ scripts/check.sh [pytest args]               # ruff, mypy, import-linter, doc li
 | # | Decision | Blocks | Notes |
 |---|---|---|---|
 | 1 | ~~Approve installing `uv`~~ | done | **Approved and done 2026-12-14:** uv 0.13.15, Python 3.13.18 |
-| 2 | ~~Commit the Phase 1 work~~ | done | **Approved 2026-12-14:** one commit on `main`, not pushed. No remote is configured. |
+| 2 | ~~Commit the Phase 1 work~~ | done | **Approved 2026-12-14:** one commit on `main`, not pushed. No remote was configured then. |
 | 3 | Final product name | Phase 3 (public Hub) | "AgentOS" is used by several unrelated projects and a PyPI package. The owner's design uses **"Conduit"**, which has not been checked for existing uses. |
 | 4 | Legal review: SDK Commercial Terms vs the SDK's MIT licence vs AgentOS Apache-2.0 | Any distribution | AgentOS depends on `claude-agent-sdk` as a normal dependency and does not vendor it |
 | 5 | Should the Hub ever run a verification service? | Phase 3 | Today the Hub does static checks only ([COMMUNITY_HUB_ARCHITECTURE.md §9](COMMUNITY_HUB_ARCHITECTURE.md#9-open-decisions)) |
@@ -206,7 +206,6 @@ Implementation decisions made in M2.1 (details in [ADR 0012](decisions/0012-pyth
   - D5: `agentos serve` run outside the repository root says "Run scripts/init-env.sh" even when `.env` exists at the root (`.env` is read from the current directory). A message improvement, later.
 - **Future improvement, F5: bare `import agentos` from `core`.** The layers contract stops `core` importing any listed layer (including `runner`), but not the bare package `agentos`. Not added in M2.1. The verified recipe: a `forbidden` contract with `source_modules = ["agentos.core", "agentos.core.**"]`, `forbidden_modules = ["agentos"]` and `as_packages = false`; or `forbidden_modules = ["agentos.*"]` to also cover future subpackages.
 - **`/api/health` has no authentication.** It is safe only because the server binds to `127.0.0.1` and checks the `Host` header. Authentication for the real API is M2.9.
-- **M2.1 is not merged.** It lives on branch `m2.1-foundation`; merging to `main` is the owner's decision.
 - **Unverified SDK behaviour, to check early (the SDK-in-container probe in M2.2, then M2.7):**
   - how package Skills load when `setting_sources=[]`;
   - the SDK's bundled CLI binary running in a linux/arm64 container through the gateway;
@@ -361,4 +360,4 @@ Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `t
 
 ## 11. Next milestone
 
-**M2.2 Session Manager** (the first pillar). Scope, from [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) and [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m22-session-manager-starting-point): the `AgentRuntime` Protocol, `FakeRuntime` and `ClaudeRuntime` (`claude-agent-sdk` 0.2.193); the `sessions` and `checkpoints` tables; and the SDK-in-container probe. No M2.2 implementation plan exists yet: write it first (milestone plans live in `docs/superpowers/plans/`). M2.1 is complete: see §10.4 to §10.6 and §10.9 for the acceptance results.
+**M2.2 Session Manager, M2.3 MultiAgent Manager and M2.4 Repo Manager**, the first three pillars, built in parallel. Each milestone has its own branch and worktree, keeps to its own files and migration number, and appends only its own `## M2.x` section to this document. Scope of each: [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md); the M2.2 starting point is in [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m22-session-manager-starting-point). The three plans are drafted and reviewed and are being revised; each is committed to `docs/superpowers/plans/` on its own branch. M2.1 is complete: see §10.4 to §10.6 and §10.9 for the acceptance results.

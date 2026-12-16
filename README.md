@@ -2,8 +2,9 @@
 
 AgentOS is an open-source, local-first AI workforce. You describe what you want to build. A **Master Agent** asks clarifying questions, writes a plan for your approval, recruits specialist agents (frontend, backend, QA, DevOps, …) and coordinates their work on your repository. Every agent works inside an isolated container, with only the permissions its task needs. Agents keep persistent identities, configurations and a record of their experience. A separate future site, **AgentOS Hub**, will let people share improved agents as portable packages. Agents always run on your own computer, never on the Hub.
 
-> **Status: Phase 1 (architecture and foundation). There is no runnable application yet.**
-> What exists: the architecture documents, the decision records, a local PostgreSQL setup with backup and restore, and an example agent package.
+> **Status: Phase 2 in progress. There is nothing to use end to end yet.**
+> Milestone M2.1, the Python backend foundation, is done: settings, the database layer, an event log, and `agentos serve` with a health check. The five core pillars, the agents and the web app are not built yet.
+> Also here: the architecture documents, the decision records, a local PostgreSQL setup with backup and restore, and an example agent package.
 > See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 "AgentOS" is a working name. Several unrelated open-source projects use it, and a final name is an open decision.

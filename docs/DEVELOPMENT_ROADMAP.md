@@ -1,6 +1,6 @@
 # AgentOS — Development Roadmap
 
-- **Status:** Phase 1 complete (2026-12-14). Progress is tracked in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), and the next step is in [NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md).
+- **Status:** Phase 1 complete (2026-12-14). M2.1 complete (2026-12-15); M2.2, M2.3 and M2.4 are next, built in parallel. Progress is tracked in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), and the next step is in [NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md).
 
 Principle: build a reliable local workforce first, an independent distribution platform second. Each milestone is a thin vertical slice with its own acceptance test. Pillars are built and tested **independently** before they are joined. Do not jump ahead to later phases.
 

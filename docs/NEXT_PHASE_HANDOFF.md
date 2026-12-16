@@ -1,8 +1,8 @@
 # Next Phase Handoff: Phase 2, Milestone M2.2
 
 - **Written:** 2026-12-15, at the end of M2.1 (Foundation).
-- **State:** M2.1 is complete and verified on branch `m2.1-foundation` (not merged to `main`). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §10.4 to §10.6 for the acceptance results.
-- **Next action:** write the **M2.2 Session Manager** implementation plan (`docs/superpowers/plans/`, in the same test-first task format as [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md)), then execute it. The owner chose subagent-driven execution for M2.1 (`superpowers:subagent-driven-development`: a fresh implementer and a fresh reviewer per task); confirm the choice for M2.2.
+- **State (updated 2026-12-16):** M2.1 is complete, verified and merged to `main` (b27590c, 2026-12-15). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) §10.4 to §10.6 for the acceptance results.
+- **Next action:** build **M2.2 Session Manager, M2.3 MultiAgent Manager and M2.4 Repo Manager in parallel**, each on its own branch and worktree. Their implementation plans are drafted and reviewed (not yet committed). Once approved, each plan is committed to `docs/superpowers/plans/` on its own branch, in the same test-first task format as [2026-12-14-m2.1-foundation.md](superpowers/plans/2026-12-14-m2.1-foundation.md). M2.2 runs subagent-driven (`superpowers:subagent-driven-development`: a fresh implementer and a fresh reviewer per task), as the owner confirmed on 2026-12-15. The shared rules for the three branches and the coordination plan are local and git-ignored, in `.superpowers/parallel-dev/`. The rest of this document is the M2.2 starting point written at the end of M2.1.
 
 ## 1. Before changing anything
 

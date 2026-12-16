@@ -57,7 +57,7 @@ class TaskAssignmentContext(BaseModel, frozen=True):
     project_id: UUID
     task_id: UUID
     role: str
-    project_max_concurrency: int | None = 3
+    project_max_concurrency: int | None = Field(default=3, gt=0)
     title: str = ""
     acceptance_criteria: tuple[str, ...] = ()
     write_paths: tuple[str, ...] = ()

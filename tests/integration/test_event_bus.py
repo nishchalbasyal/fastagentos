@@ -80,15 +80,33 @@ async def _record(bus: EventBus, event: Event) -> StoredEvent:
 
 
 async def test_round_trip_and_redaction(bus: EventBus, session_factory: SessionFactory) -> None:
-    stored = await _record(bus, _event(payload={"api_key": "hunter2", "path": "a.ts"}))
+    stored = await _record(
+        bus,
+        _event(
+            payload={
+                "api_key": "hunter2",
+                "path": "a.ts",
+                "auth": {"accessToken": "t-123", "input_tokens": 42},
+                "note": "the key sk-ant-abc123 leaked",
+                "remote": "cloned https://alice:pw@example.com/r.git ok",
+            }
+        ),
+    )
+    expected = {
+        "api_key": "[REDACTED]",
+        "path": "a.ts",
+        "auth": {"accessToken": "[REDACTED]", "input_tokens": 42},
+        "note": "[REDACTED]",
+        "remote": "cloned https://[REDACTED]@example.com/r.git ok",
+    }
     assert isinstance(stored.created_at, datetime)
-    assert stored.payload == {"api_key": "[REDACTED]", "path": "a.ts"}
+    assert stored.payload == expected
 
     assert await bus.replay() == [stored]
     async with session_factory() as session:
         row = (await session.execute(select(EventRow))).scalar_one()
     assert row.id == stored.id
-    assert row.payload == {"api_key": "[REDACTED]", "path": "a.ts"}
+    assert row.payload == expected
 
 
 async def test_delivered_only_after_commit(bus: EventBus) -> None:

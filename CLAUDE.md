@@ -1,3 +1,5 @@
+Read `AGENTS.md` first: rules for every coding agent. As controller, write worker prompts and the work log into `docs/agents/` (see `docs/agents/prompts/README.md`), never into `.superpowers/`.
+
 ## Agent skills
 
 ### Issue tracker

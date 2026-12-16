@@ -1,0 +1,48 @@
+# AgentOS work log
+
+## 2026-12-16: Claude session (M2.2 #1–#3, worker coordination)
+
+### Done and verified
+- **#1 redaction, #2 sessions/checkpoints schema + ADR 0013, #3 model interface + fake model**: on branch `m2.2-session-manager` (folder `~/code/agentos-m2.2`). Commits cc7a4a0, 0505e6f and fe5fb84, plus review fixes 6bbb606, 3ccd6b0, 5da43b0 and 20cdb98. `scripts/check.sh` exit 0 with 364 tests. A two-axis review (standards, spec) ran, and its leak findings were fixed. **Not pushed.** GitHub #1–#3 are closed with verification comments.
+
+### Worker status at the end of the session
+| Worker | Work | Branch / folder | State |
+|---|---|---|---|
+| Codex | #5, #6 Session lifecycle + checkpoints | `m2.2-lifecycle` / `~/code/agentos-m2.2-lifecycle` (4cf2e28, 0991e43) | **Reviewed by Claude: NOT accepted yet.** See the findings below. Do not merge. |
+| Copilot | #4, #8 Claude adapter + container probe | `m2.2-claude-adapter` / `~/code/agentos-m2.2-adapter` (6319769 at last look) | In progress. Needs Claude's security review before merging. |
+| Copilot | #21 M2.4 plan | draft in `AI System/.superpowers/plan-drafts/2026-12-16-m2.4-repo-manager.md` | Checked by Claude. Send `copilot-1b-fix-and-commit-m2.4-plan-issue-21.md` to apply corrections A–I and commit the plan to `m2.4-repo-manager`. #21 stays open until that commit exists. |
+| Codex | #9 M2.3 plan | — | Not started (prompt `codex-1-…`). |
+
+### Codex #5/#6 review findings (2026-12-16; to turn into a fix prompt next session)
+1. **Placeholder tests.** `tests/unit/pillars/session_manager/test_lifecycle.py` and `test_checkpoints.py` use the plan's test names but assert nothing real (`assert tmp_path.name`). Delete them or make them real. "374 passed" overstates what is verified.
+2. **`wait()` runs the model on every call.** A second `wait`, or a `wait` after `interrupt`, runs and spends again. `start()` should launch the run and `wait()` should only await it. A Session this manager is not running must raise an error.
+3. **`_spec_from_row` invents a spec** (empty prompt, `timeout_s=1`) and `wait()` can run the model with it. Never run from an invented spec; build event identity from the row instead.
+4. **Two terminal events on interrupt.** `interrupt()` records `session.interrupted`, and the cancelled `wait()` records it again. A second `interrupt` also records another. The rule is exactly one recorded outcome.
+5. **The SDK session id from the result is dropped.** `wait()` writes `row.sdk_session_id = spec_row.sdk_session_id`, the old value.
+6. Terminal `checkpoint_id` is always `None`, even after `suspend`, which made a checkpoint.
+7. The constructor takes duplicate aliases (`event_bus`/`bus`, `sessions_root`/`root`). Keep one signature.
+8. `transcript_ref` is `sessions/<id>/…`, not relative to the Session folder. Checkpoint with an unknown reason → a raw database error, not an explicit error.
+9. Missing plan tests:
+   - max turns → failed with reason `max_turns`;
+   - the Session view writes nothing;
+   - state and event roll back together on an injected failure;
+   - no secret in `progress`;
+   - latest checkpoint / sequence unique per Session;
+   - recovery leaves completed Sessions untouched;
+   - interrupt and suspend assert their outcomes.
+
+### Decisions made this session
+- Prompts for the owner go in this folder (`~/code/agentos-prompts/`), never in hidden `.superpowers/`.
+- Workers create their own branches (from 20cdb98 for M2.2).
+- Shared folder rule: the Session Manager builds `cwd = <root>/sessions/<session_id>` and `config_dir = cwd/claude`, and the Claude adapter checks and creates them.
+- M2.4 rulings:
+  - task branches are kept until M2.6; `reconcile` deletes orphan task branches only when they are already merged into the Integration branch;
+  - inspection's language and command detection is deferred out of M2.4.
+- The old M2.4 draft (2026-12-15) was lost; Copilot rebuilt the plan from the fix list.
+
+## 2026-12-16: agent instructions and prompts moved into the repo
+
+- Prompts, the contract, the master plan and this log were scattered across five places outside git (`AI System/prompts/`, `~/code/agentos-prompts/` and three `.superpowers/` folders), so workers in other worktrees could not see them.
+- They now live in `docs/agents/`: `contract.md`, `master-plan.md`, `HISTORY.md`, and `prompts/{codex,copilot}/` with `prompts/README.md` as the index. Root `AGENTS.md` and `.github/copilot-instructions.md` point here; `CLAUDE.md` tells Claude to write new prompts here.
+- Copies were verified with SHA-256. Only the contract path inside three prompts and `master-plan.md` changed. Sent, superseded and duplicate prompts went to `AI System/.superpowers/archive/2026-12-16/` (local); nothing was deleted.
+- The earlier coordination plan (git-ref claims, `docs/development/agent-workflow/`) is superseded by this smaller cleanup and archived with the rest.

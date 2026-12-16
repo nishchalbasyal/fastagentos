@@ -95,8 +95,28 @@ class GitRunner:
         return result.stdout
 
     def diff_paths(self, repo_path: Path) -> list[str]:
-        output = self.run(repo_path, ["diff", "--name-only", "-z", "HEAD", "--"])
-        return [os.fsdecode(path) for path in output.split(b"\0") if path]
+        return self.changed_paths(repo_path, "HEAD")
+
+    def changed_paths(self, repo_path: Path, base_ref: str) -> list[str]:
+        output = self.run(
+            repo_path,
+            ["diff", "--name-status", "-z", "--find-renames", base_ref, "--"],
+        )
+        records = output.split(b"\0")
+        paths: list[str] = []
+        index = 0
+        while index < len(records):
+            status = records[index]
+            index += 1
+            if not status:
+                continue
+            path_count = 2 if status[:1] in {b"R", b"C"} else 1
+            paths.extend(os.fsdecode(path) for path in records[index : index + path_count])
+            index += path_count
+        return paths
+
+    def diff_bytes(self, repo_path: Path, base_ref: str) -> bytes:
+        return self.run(repo_path, ["diff", "--binary", base_ref, "--"])
 
 
 def validate_base_branch_name(branch: str, runner: GitRunner | None = None) -> str:

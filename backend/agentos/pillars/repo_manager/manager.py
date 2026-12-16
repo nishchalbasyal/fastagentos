@@ -2,17 +2,32 @@
 
 import os
 import re
+import time
 import uuid
+from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from pathlib import Path
+from typing import Protocol
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentos.core.ids import new_id
+from agentos.infrastructure.events.model import Event
 from agentos.pillars.repo_manager.git import (
     GitError,
     GitRunner,
+    path_is_within_scope,
     validate_base_branch_name,
     validate_write_paths,
 )
-from agentos.pillars.repo_manager.interface import RepoInspection, RepositoryRef, Workspace
+from agentos.pillars.repo_manager.interface import (
+    DiffSummary,
+    FileOverlap,
+    RepoInspection,
+    RepositoryRef,
+    ScopeReport,
+    Workspace,
+)
 from agentos.pillars.repo_manager.store import RepoStore
 
 _SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -20,12 +35,23 @@ _VERSION_PATTERN = re.compile(r"^git version (\d+)\.(\d+)(?:\.(\d+))?")
 _ZERO_COMMIT = "0" * 40
 
 
+class _EventTransactionPort(Protocol):
+    @property
+    def session(self) -> AsyncSession | None: ...
+
+    async def record(self, event: Event) -> object: ...
+
+
+class _EventBusPort(Protocol):
+    def transaction(self) -> AbstractAsyncContextManager[_EventTransactionPort]: ...
+
+
 class RepoManagerService:
     def __init__(
         self,
         git: GitRunner,
         store: RepoStore,
-        bus: object,
+        bus: _EventBusPort,
         workspaces_root: Path,
         approvals: object,
     ) -> None:
@@ -191,6 +217,88 @@ class RepoManagerService:
         await self.store.save_workspace(workspace)
         return workspace
 
+    async def snapshot(self, workspace_id: uuid.UUID, message: str) -> str | None:
+        workspace = await self.store.workspace(workspace_id)
+        if workspace is None:
+            raise ValueError(f"Workspace {workspace_id} does not exist.")
+        if not any(self._dirty_files(workspace.path).values()):
+            return None
+
+        self._run_with_index_lock_retry(workspace.path, ["add", "-A", "--"])
+        self._run_with_index_lock_retry(workspace.path, ["commit", "-m", message])
+        commit = os.fsdecode(
+            self.git.run(
+                workspace.path,
+                ["rev-parse", "--verify", "--end-of-options", "HEAD"],
+            )
+        ).strip()
+        updated = replace(workspace, head_commit=commit)
+        repository = await self.store.repository(workspace.repository_id)
+        if repository is None:
+            raise ValueError(f"Repository {workspace.repository_id} does not exist.")
+        event = Event(
+            type="repo.workspace.snapshotted",
+            actor="repo_manager",
+            project_id=repository.project_id,
+            task_id=workspace.task_id,
+            payload={
+                "workspace_id": str(workspace.id),
+                "branch": workspace.branch,
+                "commit": commit,
+            },
+        )
+        async with self.bus.transaction() as transaction:
+            await self.store.save_workspace(updated, transaction.session)
+            await transaction.record(event)
+        return commit
+
+    async def verify_scope(self, workspace_id: uuid.UUID) -> ScopeReport:
+        workspace = await self.store.workspace(workspace_id)
+        if workspace is None:
+            raise ValueError(f"Workspace {workspace_id} does not exist.")
+        paths = self.git.changed_paths(workspace.path, workspace.base_commit)
+        violations = tuple(
+            sorted(
+                {path for path in paths if not path_is_within_scope(path, workspace.write_paths)}
+            )
+        )
+        if violations:
+            repository = await self.store.repository(workspace.repository_id)
+            if repository is None:
+                raise ValueError(f"Repository {workspace.repository_id} does not exist.")
+            event = Event(
+                type="repo.scope.violated",
+                actor="repo_manager",
+                project_id=repository.project_id,
+                task_id=workspace.task_id,
+                payload={"workspace_id": str(workspace.id), "paths": list(violations)},
+            )
+            async with self.bus.transaction() as transaction:
+                await transaction.record(event)
+        return ScopeReport(workspace_id=workspace_id, violations=violations)
+
+    async def diff(self, workspace_id: uuid.UUID) -> DiffSummary:
+        workspace = await self.store.workspace(workspace_id)
+        if workspace is None:
+            raise ValueError(f"Workspace {workspace_id} does not exist.")
+        paths = self.git.changed_paths(workspace.path, workspace.base_commit)
+        contents = self.git.diff_bytes(workspace.path, workspace.base_commit)
+        return DiffSummary(workspace_id=workspace_id, paths=tuple(paths), diff=contents)
+
+    async def overlapping_changes(self, workspace_ids: list[uuid.UUID]) -> list[FileOverlap]:
+        changed: dict[str, set[uuid.UUID]] = {}
+        for workspace_id in workspace_ids:
+            workspace = await self.store.workspace(workspace_id)
+            if workspace is None:
+                raise ValueError(f"Workspace {workspace_id} does not exist.")
+            for path in self.git.changed_paths(workspace.path, workspace.base_commit):
+                changed.setdefault(path, set()).add(workspace_id)
+        return [
+            FileOverlap(path=path, workspace_ids=tuple(sorted(workspace_ids)))
+            for path, workspace_ids in sorted(changed.items())
+            if len(workspace_ids) > 1
+        ]
+
     def _ref_exists(self, repo_path: Path, ref: str) -> bool:
         output = self.git.run(repo_path, ["for-each-ref", "--format=%(refname)", ref])
         return os.fsdecode(output).strip() == ref
@@ -221,6 +329,18 @@ class RepoManagerService:
                     )
                     index += 1
         return {key: sorted(paths) for key, paths in result.items()}
+
+    def _run_with_index_lock_retry(self, repo_path: Path, args: list[str]) -> None:
+        for attempt in range(3):
+            try:
+                self.git.run(repo_path, args)
+                return
+            except GitError as exc:
+                if "index.lock" not in str(exc):
+                    raise
+                if attempt == 2:
+                    raise GitError(f"Git index lock remained after three attempts: {exc}") from exc
+                time.sleep(0.05 * (2**attempt))
 
 
 def _canonical_repo_path(repo_path: Path, workspaces_root: Path) -> Path:

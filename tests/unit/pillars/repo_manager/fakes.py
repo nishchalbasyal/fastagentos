@@ -64,6 +64,7 @@ class InMemoryRepoStore:
 class FakeEventTransaction:
     def __init__(self, events: list[Event]) -> None:
         self._events = events
+        self.session: AsyncSession | None = None
 
     async def record(self, event: Event) -> Event:
         self._events.append(event)

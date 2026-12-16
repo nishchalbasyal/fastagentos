@@ -27,6 +27,7 @@ cut) makes the compose project names configurable. Each worktree then exports:
 | M2.2 | `agentos-test-m22` | `55441` | `agentos-verify-m22` | `55451` |
 | M2.3 | `agentos-test-m23` | `55442` | `agentos-verify-m23` | `55452` |
 | M2.4 | `agentos-test-m24` | `55443` | `agentos-verify-m24` | `55453` |
+| M2.5 | `agentos-test-m25` | `55444` | `agentos-verify-m25` | `55454` |
 Plans state these values in their setup step and never assume `agentos-test`/`55440` or `agentos-verify`/`55439`.
 
 ## 3. Migrations

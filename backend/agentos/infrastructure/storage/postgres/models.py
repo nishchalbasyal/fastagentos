@@ -440,3 +440,67 @@ class WorkspaceRow(Base):
     )
     integrated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- M2.5 Feedback Agent ---
+class EvaluationRow(Base):
+    __tablename__ = "evaluations"
+    __table_args__ = (
+        CheckConstraint("attempt >= 1", name="attempt"),
+        CheckConstraint("verdict IN ('pass', 'needs_changes', 'fail', 'error')", name="verdict"),
+        UniqueConstraint("task_id", "attempt", name="uq_evaluations_task_id"),
+        Index("ix_evaluations_agent_version_id_created_at", "agent_version_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    # No foreign key to tasks until M2.6 (ADR 0013).
+    task_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL")
+    )
+    agent_version_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agent_versions.id", ondelete="RESTRICT"), nullable=False
+    )
+    attempt: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    verdict: Mapped[str] = mapped_column(Text, nullable=False)
+    flags: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
+    evaluated_commit: Mapped[str] = mapped_column(CHAR(40), nullable=False)
+    check_results: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    scope_report: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    findings: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    session_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(Uuid(as_uuid=True)), nullable=False, server_default=text("'{}'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class HumanFeedbackRow(Base):
+    __tablename__ = "human_feedback"
+    __table_args__ = (
+        CheckConstraint(
+            "target_type IN ('task', 'evaluation', 'session', 'agent_version')",
+            name="target_type",
+        ),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="rating"),
+        CheckConstraint("rating IS NOT NULL OR comment IS NOT NULL", name="rating_or_comment"),
+        Index("ix_human_feedback_target_type_target_id", "target_type", "target_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    target_type: Mapped[str] = mapped_column(Text, nullable=False)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

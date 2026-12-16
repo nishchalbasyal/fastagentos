@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
 from yaml.nodes import MappingNode
 
+from agentos.core.secret_patterns import SECRET_PATTERNS
 from agentos.services.packages.interface import (
     PackageValidationError,
     UnsupportedPackageFormat,
@@ -34,11 +35,7 @@ _SEMVER = re.compile(
 )
 _COMPARISON = re.compile(r"(>=|>|<=|<|==)(\S+)$")
 _FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
-    ("credential", re.compile(rb"sk-ant-")),
-    ("private key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-    ("credential", re.compile(rb"AKIA[0-9A-Z]{16}")),
-    ("token", re.compile(rb"gh[pousr]_[A-Za-z0-9]{36,}")),
-    ("token", re.compile(rb"xox[baprs]-")),
+    *SECRET_PATTERNS,
     ("absolute path", re.compile(rb"/Users/")),
     ("absolute path", re.compile(rb"/home/")),
     ("absolute path", re.compile(rb"C:\\Users\\")),

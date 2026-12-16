@@ -105,3 +105,12 @@
 - check.sh 548 passed, 1 skipped; 4 import contracts kept; verify-foundation passed.
 - Known gap: Repo Manager does not emit `repo.repository.prepared` / `repo.workspace.created` (not in the M2.4 plan).
 - Waiting: owner fast-forwards `main` and pushes; then #31 and #32 close.
+
+## 2026-12-16 — M2.5 Feedback Agent planned and approved
+
+- #31 and #32 closed after the owner pushed `main` (c1ee95e).
+- Design and plan written (e46921c), verified against `main`: migration `0006` after `0005`; no FK on `evaluations.task_id` (ADR 0013, M2.6). A context-free reviewer read the design; its questions were settled as "Controller calls" in the design.
+- Owner approved the design and plan with the proposed answers: `EvaluationRequest` gains `project_id`, `agent_version_id`, `evaluated_commit`; a secret in the diff is `needs_changes` (shared `core/secret_patterns.py`). Worker not yet chosen.
+- Issues #33–#42 (Tasks 1–10) and #43 (merge into `main`) created. Approval committed (41a3e82).
+- Branch `m2.5-feedback-agent` and worktree `../agentos-m2.5` created at 41a3e82. Contract row M2.5: `agentos-test-m25`/55444, `agentos-verify-m25`/55454.
+- Prompt ready: `docs/agents/prompts/m2.5-feedback-agent-implement.md`.

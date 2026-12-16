@@ -27,6 +27,7 @@ Every deferred link, and when it is added:
 | `sessions.allocation_id` | `resource_allocations` ON DELETE SET NULL | M2.8, with `resource_allocations` | |
 | `workspaces.task_id` | `tasks` ON DELETE CASCADE | M2.6, with `tasks` | M2.4 creates it nullable. M2.6 also restores its designed NOT NULL. |
 | `tasks.agent_instance_id` | `agent_instances` ON DELETE SET NULL | M2.6, with `tasks` | Both tables exist by then; listed so M2.6 does not miss it. |
+| `evaluations.task_id` | `tasks` ON DELETE CASCADE | M2.6, with `tasks` | M2.5 creates it `NOT NULL` without a foreign key. |
 
 At integration the controller re-chains the revisions in merge order: `0003` follows `0002`, and `0004` follows `0003`. It then adds `0005` with the two cross-milestone links above. M2.5 starts at `0006`.
 

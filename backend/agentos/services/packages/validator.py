@@ -4,7 +4,15 @@ import hashlib
 import os
 import re
 import stat
+from collections.abc import Hashable
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ValidationError as PydanticValidationError
+from yaml.nodes import MappingNode
 
 from agentos.services.packages.interface import (
     PackageValidationError,
@@ -18,6 +26,215 @@ _MAX_TOTAL_BYTES = 10 * 1024 * 1024
 _CHECKSUM_LINE = re.compile(rb"([0-9a-fA-F]{64})  (.+)")
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW
+_SEMVER = re.compile(
+    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-((?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+_COMPARISON = re.compile(r"(>=|>|<=|<|==)(\S+)$")
+_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
+    ("credential", re.compile(rb"sk-ant-")),
+    ("private key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("credential", re.compile(rb"AKIA[0-9A-Z]{16}")),
+    ("token", re.compile(rb"gh[pousr]_[A-Za-z0-9]{36,}")),
+    ("token", re.compile(rb"xox[baprs]-")),
+    ("absolute path", re.compile(rb"/Users/")),
+    ("absolute path", re.compile(rb"/home/")),
+    ("absolute path", re.compile(rb"C:\\Users\\")),
+    (
+        "email address",
+        re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    ),
+)
+
+
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Contributor(_StrictModel):
+    name: str = Field(min_length=1, max_length=120)
+    role: Literal["author", "contributor"]
+    handle: str | None = None
+
+
+class _Compatibility(_StrictModel):
+    agentos: str = Field(min_length=1)
+    runtime: Literal["claude-agent-sdk"]
+    runtime_version: str | None = None
+    container_platforms: list[str] = Field(default_factory=list)
+
+
+class _PackageContents(_StrictModel):
+    agent: str
+    permissions: str
+    instructions: list[str] = Field(min_length=1)
+    skills: list[str] = Field(default_factory=list)
+    workflows: list[str] = Field(default_factory=list)
+    evaluations: list[str] = Field(default_factory=list)
+    changelog: str | None = None
+    license_file: str | None = None
+
+
+class _Manifest(_StrictModel):
+    apiVersion: Literal["agentos/package/v1alpha1"]
+    kind: Literal["AgentPackage"]
+    id: str = Field(min_length=1, max_length=129)
+    name: str = Field(min_length=1, max_length=80)
+    version: str
+    role: str = Field(min_length=1)
+    description: str = Field(max_length=1000)
+    keywords: list[str] = Field(default_factory=list, max_length=20)
+    license: str = Field(min_length=1)
+    contributors: list[_Contributor]
+    compatibility: _Compatibility
+    contents: _PackageContents
+
+
+class _AgentModelPreference(_StrictModel):
+    tier: Literal["fast", "default", "deep"]
+
+
+class _AgentTools(_StrictModel):
+    required: list[str]
+    optional: list[str]
+
+
+class _ResourceDefaults(_StrictModel):
+    cpu: float = Field(gt=0)
+    memory_mb: int = Field(gt=0)
+    disk_mb: int = Field(gt=0)
+    gpu: Literal["none", "optional", "required"] = "none"
+    timeout_s: int = Field(gt=0)
+
+
+class _AgentLimits(_StrictModel):
+    max_turns: int = Field(gt=0)
+    default_budget_usd: float = Field(gt=0)
+
+
+class _AgentWorkflows(_StrictModel):
+    default: str | None = None
+
+
+class _Agent(_StrictModel):
+    apiVersion: Literal["agentos/package/v1alpha1"]
+    kind: Literal["AgentDefinition"]
+    role: str = Field(min_length=1)
+    display_name: str = Field(min_length=1, max_length=80)
+    instructions: str = Field(min_length=1)
+    model: _AgentModelPreference
+    tools: _AgentTools
+    resources: _ResourceDefaults
+    limits: _AgentLimits
+    skills: list[str] = Field(default_factory=list)
+    workflows: _AgentWorkflows = Field(default_factory=_AgentWorkflows)
+
+
+class _FilesystemPermissions(_StrictModel):
+    read: list[str]
+    write: list[str]
+    delete: list[str]
+
+
+class _ShellPermissions(_StrictModel):
+    exec: bool
+    denied_commands: list[str]
+
+
+class _OptionalEgress(_StrictModel):
+    domain: str
+    reason: str
+
+
+class _NetworkPermissions(_StrictModel):
+    egress: list[str]
+    optional_egress: list[_OptionalEgress]
+
+
+class _SecretDeclaration(_StrictModel):
+    name: str
+    domain: str
+    reason: str
+
+
+class _Permissions(_StrictModel):
+    apiVersion: Literal["agentos/package/v1alpha1"]
+    kind: Literal["PermissionDeclaration"]
+    filesystem: _FilesystemPermissions
+    shell: _ShellPermissions
+    network: _NetworkPermissions
+    devices: list[Literal["camera", "microphone", "usb", "gpu"]]
+    docker: bool
+    host_commands: bool
+    secrets: list[_SecretDeclaration]
+    approval_required: list[str]
+
+
+class _WorkflowStep(_StrictModel):
+    id: str = Field(min_length=1)
+    instruction: str = Field(min_length=1)
+    report_progress: bool = False
+    checks: list[Literal["typecheck", "lint", "test"]] = Field(default_factory=list)
+
+
+class _Workflow(_StrictModel):
+    apiVersion: Literal["agentos/package/v1alpha1"]
+    kind: Literal["Workflow"]
+    name: str
+    description: str
+    steps: list[_WorkflowStep]
+
+
+class _BenchmarkTask(_StrictModel):
+    title: str
+    description: str
+    acceptance_criteria: list[str] = Field(min_length=1)
+    write_paths: list[str]
+
+
+class _BenchmarkCheck(_StrictModel):
+    name: str
+    command: str
+    egress: list[str] = Field(default_factory=list)
+
+
+class _Benchmark(_StrictModel):
+    apiVersion: Literal["agentos/package/v1alpha1"]
+    kind: Literal["EvaluationBenchmark"]
+    name: str
+    description: str
+    fixture: str | None = None
+    task: _BenchmarkTask
+    checks: list[_BenchmarkCheck]
+    review: bool
+    scoring: dict[str, object]
+    budget_usd: float = Field(gt=0)
+
+
+class _DuplicateYamlKeyError(ValueError):
+    pass
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Hashable, object]:
+        self.flatten_mapping(node)
+        mapping: dict[Hashable, object] = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, Hashable):
+                raise _DuplicateYamlKeyError
+            if key in mapping:
+                raise _DuplicateYamlKeyError
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+@dataclass(frozen=True)
+class _SemanticVersion:
+    release: tuple[int, int, int]
+    prerelease: tuple[str, ...] | None
 
 
 def _read_file_at(directory_fd: int, name: str, relative_path: str) -> tuple[bytes, os.stat_result]:
@@ -157,9 +374,205 @@ def _parse_checksums(content: bytes) -> list[tuple[str, str]]:
     return entries
 
 
+def _load_yaml[ModelT: BaseModel](
+    content: bytes, relative_path: str, model_type: type[ModelT]
+) -> ModelT:
+    try:
+        text = content.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise PackageValidationError(f"{relative_path}: invalid UTF-8 YAML encoding") from exc
+    try:
+        document = yaml.load(text, Loader=_UniqueKeyLoader)
+    except _DuplicateYamlKeyError as exc:
+        raise PackageValidationError(f"{relative_path}: duplicate YAML key") from exc
+    except (TypeError, ValueError, yaml.YAMLError) as exc:
+        raise PackageValidationError(f"{relative_path}: invalid YAML") from exc
+    try:
+        return model_type.model_validate(document)
+    except PydanticValidationError as exc:
+        raise PackageValidationError(f"{relative_path}: invalid schema") from exc
+
+
+def _get_package_file(inventory: dict[str, bytes], relative_path: str) -> bytes:
+    safe_path = _validate_relative_path(relative_path)
+    try:
+        return inventory[safe_path]
+    except KeyError as exc:
+        raise PackageValidationError(f"{safe_path}: referenced package file is missing") from exc
+
+
+def _parse_semver(value: str) -> _SemanticVersion | None:
+    match = _SEMVER.fullmatch(value)
+    if match is None:
+        return None
+    prerelease_text = match.group(4)
+    return _SemanticVersion(
+        release=(int(match.group(1)), int(match.group(2)), int(match.group(3))),
+        prerelease=tuple(prerelease_text.split(".")) if prerelease_text else None,
+    )
+
+
+def _compare_semver(left: _SemanticVersion, right: _SemanticVersion) -> int:
+    if left.release != right.release:
+        return 1 if left.release > right.release else -1
+    if left.prerelease is None:
+        return 0 if right.prerelease is None else 1
+    if right.prerelease is None:
+        return -1
+    for left_part, right_part in zip(left.prerelease, right.prerelease, strict=False):
+        if left_part == right_part:
+            continue
+        left_numeric = left_part.isdigit()
+        right_numeric = right_part.isdigit()
+        if left_numeric and right_numeric:
+            return 1 if int(left_part) > int(right_part) else -1
+        if left_numeric != right_numeric:
+            return -1 if left_numeric else 1
+        return 1 if left_part > right_part else -1
+    if len(left.prerelease) == len(right.prerelease):
+        return 0
+    return 1 if len(left.prerelease) > len(right.prerelease) else -1
+
+
+def _parse_comparisons(value: str) -> list[tuple[str, _SemanticVersion]] | None:
+    comparisons: list[tuple[str, _SemanticVersion]] = []
+    for term in value.split():
+        match = _COMPARISON.fullmatch(term)
+        if match is None:
+            return None
+        version = _parse_semver(match.group(2))
+        if version is None:
+            return None
+        comparisons.append((match.group(1), version))
+    return comparisons or None
+
+
+def _agentos_range_matches(value: str, agentos_version: str) -> bool:
+    comparisons = _parse_comparisons(value)
+    running_version = _parse_semver(agentos_version)
+    if comparisons is None or running_version is None:
+        raise PackageValidationError("manifest.yaml: invalid AgentOS compatibility range syntax")
+    for operator, constraint in comparisons:
+        comparison = _compare_semver(running_version, constraint)
+        if (
+            (operator == ">=" and comparison < 0)
+            or (operator == ">" and comparison <= 0)
+            or (operator == "<=" and comparison > 0)
+            or (operator == "<" and comparison >= 0)
+            or (operator == "==" and comparison != 0)
+        ):
+            return False
+    return True
+
+
+def _manifest_without_contributors(content: bytes) -> bytes:
+    lines = content.splitlines(keepends=True)
+    remaining: list[bytes] = []
+    inside_contributors = False
+    for line in lines:
+        if not inside_contributors and re.match(rb"^contributors\s*:", line):
+            inside_contributors = True
+            continue
+        if inside_contributors and line.strip() and not line.startswith((b" ", b"\t")):
+            inside_contributors = False
+        if not inside_contributors:
+            remaining.append(line)
+    return b"".join(remaining)
+
+
+def _check_forbidden_content(inventory: dict[str, bytes]) -> None:
+    for relative_path, content in inventory.items():
+        filename = PurePosixPath(relative_path).name
+        if filename == ".env" or filename.startswith(".env."):
+            raise PackageValidationError(f"{relative_path}: forbidden environment file")
+        scanned_content = (
+            _manifest_without_contributors(content) if relative_path == "manifest.yaml" else content
+        )
+        for rule, pattern in _FORBIDDEN_PATTERNS:
+            if pattern.search(scanned_content):
+                raise PackageValidationError(f"{relative_path}: forbidden {rule}")
+
+
+def _validate_package_documents(
+    inventory: dict[str, bytes], agentos_version: str
+) -> tuple[
+    _Manifest,
+    _Agent,
+    _Permissions,
+    dict[str, _Workflow],
+    dict[str, _Benchmark],
+]:
+    manifest = _load_yaml(inventory["manifest.yaml"], "manifest.yaml", _Manifest)
+    if _parse_semver(manifest.version) is None:
+        raise PackageValidationError("manifest.yaml: invalid package version syntax")
+    if not _agentos_range_matches(manifest.compatibility.agentos, agentos_version):
+        raise PackageValidationError(
+            "manifest.yaml: AgentOS version is outside compatibility range"
+        )
+    if (
+        manifest.compatibility.runtime_version is not None
+        and _parse_comparisons(manifest.compatibility.runtime_version) is None
+    ):
+        raise PackageValidationError("manifest.yaml: invalid runtime version range syntax")
+
+    agent_path = manifest.contents.agent
+    permissions_path = manifest.contents.permissions
+    agent = _load_yaml(_get_package_file(inventory, agent_path), agent_path, _Agent)
+    permissions = _load_yaml(
+        _get_package_file(inventory, permissions_path), permissions_path, _Permissions
+    )
+    if agent.role != manifest.role:
+        raise PackageValidationError(f"{agent_path}: role does not match manifest")
+    if agent.instructions not in manifest.contents.instructions:
+        raise PackageValidationError(f"{agent_path}: instructions are not declared in manifest")
+    _get_package_file(inventory, agent.instructions)
+    for instruction_path in manifest.contents.instructions:
+        _get_package_file(inventory, instruction_path)
+    for skill_name in manifest.contents.skills:
+        _get_package_file(inventory, f"skills/{skill_name}/SKILL.md")
+    if not set(agent.skills).issubset(manifest.contents.skills):
+        raise PackageValidationError(f"{agent_path}: an Agent skill is not declared in manifest")
+    if (
+        agent.workflows.default is not None
+        and agent.workflows.default not in manifest.contents.workflows
+    ):
+        raise PackageValidationError(f"{agent_path}: default workflow is not declared in manifest")
+    if permissions.docker:
+        raise PackageValidationError(f"{permissions_path}: forbidden docker permission")
+    if permissions.host_commands:
+        raise PackageValidationError(f"{permissions_path}: forbidden host_commands permission")
+    if permissions.secrets:
+        raise PackageValidationError(f"{permissions_path}: forbidden secrets permission")
+
+    workflows: dict[str, _Workflow] = {}
+    for name in manifest.contents.workflows:
+        workflow_path = f"workflows/{name}.yaml"
+        workflow = _load_yaml(_get_package_file(inventory, workflow_path), workflow_path, _Workflow)
+        if workflow.name != name:
+            raise PackageValidationError(f"{workflow_path}: workflow name does not match manifest")
+        workflows[name] = workflow
+
+    benchmarks: dict[str, _Benchmark] = {}
+    for name in manifest.contents.evaluations:
+        benchmark_path = f"evaluations/{name}/benchmark.yaml"
+        benchmark = _load_yaml(
+            _get_package_file(inventory, benchmark_path), benchmark_path, _Benchmark
+        )
+        if benchmark.name != name:
+            raise PackageValidationError(
+                f"{benchmark_path}: benchmark name does not match manifest"
+            )
+        benchmarks[name] = benchmark
+
+    for reference_path in (manifest.contents.changelog, manifest.contents.license_file):
+        if reference_path is not None:
+            _get_package_file(inventory, reference_path)
+    _check_forbidden_content(inventory)
+    return manifest, agent, permissions, workflows, benchmarks
+
+
 def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
-    """Validate package file types, limits, exact inventory, and SHA-256 checksums."""
-    del agentos_version
+    """Validate package safety, schemas, compatibility, content, and checksums."""
     try:
         root_stat = path.lstat()
     except OSError as exc:
@@ -202,8 +615,20 @@ def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
         if actual_digest != expected_digest:
             raise PackageValidationError(f"{relative_path}: checksum mismatch")
 
+    if "manifest.yaml" not in inventory:
+        raise PackageValidationError("manifest.yaml: required package manifest is missing")
+    manifest, agent, permissions, workflows, benchmarks = _validate_package_documents(
+        inventory, agentos_version
+    )
     return ValidatedPackage(
         path=path,
         digest_sha256=hashlib.sha256(checksums).hexdigest(),
         files=tuple(relative_path for relative_path, _ in entries),
+        manifest=manifest.model_dump(mode="json"),
+        agent=agent.model_dump(mode="json"),
+        permissions=permissions.model_dump(mode="json"),
+        workflows={name: workflow.model_dump(mode="json") for name, workflow in workflows.items()},
+        benchmarks={
+            name: benchmark.model_dump(mode="json") for name, benchmark in benchmarks.items()
+        },
     )

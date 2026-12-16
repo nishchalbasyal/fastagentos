@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+import shutil
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -32,6 +33,28 @@ def _write_package(root: Path, files: dict[str, bytes] | None = None) -> Path:
     checksums = "".join(entry for _, entry in sorted(entries, key=lambda item: item[0].encode()))
     (package / "CHECKSUMS").write_text(checksums, encoding="utf-8")
     return package
+
+
+def _copy_reference_package(root: Path) -> Path:
+    package = root / "frontend-developer"
+    shutil.copytree(_REPO_ROOT / "agent_templates" / "frontend-developer", package)
+    return package
+
+
+def _refresh_checksums(package: Path) -> None:
+    paths = sorted(
+        (
+            path.relative_to(package).as_posix()
+            for path in package.rglob("*")
+            if path.is_file() and path.name != "CHECKSUMS"
+        ),
+        key=os.fsencode,
+    )
+    entries = []
+    for relative_path in paths:
+        content = (package / relative_path).read_bytes()
+        entries.append(f"{hashlib.sha256(content).hexdigest()}  {relative_path}\n")
+    (package / "CHECKSUMS").write_text("".join(entries), encoding="utf-8")
 
 
 def test_reference_package_validates_and_digest_matches_checksums_bytes() -> None:
@@ -130,3 +153,156 @@ def test_directory_size_file_count_and_special_file_limits_are_enforced(tmp_path
     os.mkfifo(special_file / "device")
     with pytest.raises(package_api.PackageValidationError, match="device"):
         package_api.validate_package(special_file, agentos_version="0.1.0")
+
+
+def test_bad_yaml_duplicate_keys_and_invalid_schema_are_rejected(tmp_path: Path) -> None:
+    package_api = _package_api()
+    duplicate_package = _copy_reference_package(tmp_path / "duplicate")
+    manifest_path = duplicate_package / "manifest.yaml"
+    manifest = manifest_path.read_text(encoding="utf-8")
+    manifest_path.write_text(
+        manifest.replace("kind: AgentPackage\n", "kind: AgentPackage\nkind: AgentPackage\n"),
+        encoding="utf-8",
+    )
+    _refresh_checksums(duplicate_package)
+    with pytest.raises(package_api.PackageValidationError) as duplicate_error:
+        package_api.validate_package(duplicate_package, agentos_version="0.1.0")
+    assert "manifest.yaml" in str(duplicate_error.value)
+    assert "duplicate" in str(duplicate_error.value)
+
+    invalid_schema_package = _copy_reference_package(tmp_path / "invalid-schema")
+    manifest_path = invalid_schema_package / "manifest.yaml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8") + "unexpected: true\n",
+        encoding="utf-8",
+    )
+    _refresh_checksums(invalid_schema_package)
+    with pytest.raises(package_api.PackageValidationError) as schema_error:
+        package_api.validate_package(invalid_schema_package, agentos_version="0.1.0")
+    assert "manifest.yaml" in str(schema_error.value)
+    assert "schema" in str(schema_error.value)
+
+
+def test_incompatible_agentos_or_runtime_range_is_rejected(tmp_path: Path) -> None:
+    package_api = _package_api()
+    incompatible_package = _copy_reference_package(tmp_path / "incompatible")
+    manifest_path = incompatible_package / "manifest.yaml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            'agentos: ">=0.1.0 <0.2.0"', 'agentos: ">=0.2.0"'
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(incompatible_package)
+    with pytest.raises(package_api.PackageValidationError) as incompatible_error:
+        package_api.validate_package(incompatible_package, agentos_version="0.1.0")
+    assert "manifest.yaml" in str(incompatible_error.value)
+    assert "compatibility" in str(incompatible_error.value)
+
+    invalid_runtime_package = _copy_reference_package(tmp_path / "invalid-runtime")
+    manifest_path = invalid_runtime_package / "manifest.yaml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            'runtime_version: ">=0.2.193"', 'runtime_version: "^0.2.193"'
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(invalid_runtime_package)
+    with pytest.raises(package_api.PackageValidationError) as runtime_error:
+        package_api.validate_package(invalid_runtime_package, agentos_version="0.1.0")
+    assert "manifest.yaml" in str(runtime_error.value)
+    assert "runtime" in str(runtime_error.value)
+
+
+def test_forbidden_permissions_are_rejected(tmp_path: Path) -> None:
+    package_api = _package_api()
+    cases = (
+        ("docker", "docker: false", "docker: true"),
+        ("host_commands", "host_commands: false", "host_commands: true"),
+        (
+            "secrets",
+            "secrets: []",
+            "secrets: [{name: token, domain: example.com, reason: testing}]",
+        ),
+    )
+    for index, (rule, old, new) in enumerate(cases):
+        package = _copy_reference_package(tmp_path / f"permission-{index}")
+        permissions_path = package / "permissions.yaml"
+        permissions_path.write_text(
+            permissions_path.read_text(encoding="utf-8").replace(old, new),
+            encoding="utf-8",
+        )
+        _refresh_checksums(package)
+        with pytest.raises(package_api.PackageValidationError) as error:
+            package_api.validate_package(package, agentos_version="0.1.0")
+        assert "permissions.yaml" in str(error.value)
+        assert rule in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "content", "matched_text", "rule"),
+    [
+        ("instructions/system.md", "sk-ant-testcredential", "sk-ant-testcredential", "credential"),
+        (
+            "instructions/system.md",
+            "-----BEGIN RSA PRIVATE KEY-----",
+            "-----BEGIN RSA PRIVATE KEY-----",
+            "private key",
+        ),
+        ("instructions/system.md", "AKIA1234567890ABCDEF", "AKIA1234567890ABCDEF", "credential"),
+        ("instructions/system.md", f"ghp_{'a' * 36}", f"ghp_{'a' * 36}", "token"),
+        ("instructions/system.md", "xoxb-testtoken", "xoxb-testtoken", "token"),
+        ("instructions/system.md", "/Users/private-user", "/Users/private-user", "absolute path"),
+        ("instructions/system.md", "/home/private-user", "/home/private-user", "absolute path"),
+        (
+            "instructions/system.md",
+            r"C:\Users\private-user",
+            r"C:\Users\private-user",
+            "absolute path",
+        ),
+        ("instructions/system.md", "owner@example.com", "owner@example.com", "email"),
+        (".env", "PRIVATE_VALUE=hidden-value", "hidden-value", "environment file"),
+        (".env.local", "PRIVATE_VALUE=hidden-value", "hidden-value", "environment file"),
+    ],
+)
+def test_each_forbidden_content_pattern_is_rejected(
+    tmp_path: Path, relative_path: str, content: str, matched_text: str, rule: str
+) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    target = package / relative_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    _refresh_checksums(package)
+
+    with pytest.raises(package_api.PackageValidationError) as error:
+        package_api.validate_package(package, agentos_version="0.1.0")
+    message = str(error.value)
+    assert relative_path in message
+    assert rule in message
+    assert matched_text not in message
+
+
+def test_reference_package_schema_and_permissions_validate(tmp_path: Path) -> None:
+    package_api = _package_api()
+    validated = package_api.validate_package(
+        _REPO_ROOT / "agent_templates" / "frontend-developer",
+        agentos_version="0.1.0",
+    )
+    assert validated.agent["role"] == "frontend-developer"
+    assert validated.permissions["docker"] is False
+
+
+def test_email_in_contributors_is_allowed(tmp_path: Path) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    manifest_path = package / "manifest.yaml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            "name: AgentOS project", "name: developer@example.com"
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(package)
+
+    package_api.validate_package(package, agentos_version="0.1.0")

@@ -53,12 +53,13 @@ async def test_fake_runtime_streams_scripted_events_then_result(tmp_path: Path) 
         TextDelta(text="ning"),
         result,
     ]
-    runtime: AgentRuntime = FakeRuntime(script)
+    runtime = FakeRuntime(script)  # _collect takes it as an AgentRuntime
     request = _request(tmp_path)
 
     events = await _collect(runtime, request)
 
     assert events == script
+    assert not runtime.hanging.is_set()
     assert [e.kind for e in events] == ["text_delta", "usage", "text_delta", "result"]
     final = events[-1]
     assert isinstance(final, RuntimeResult)
@@ -138,15 +139,15 @@ def test_fake_runtime_rejects_invalid_script(script: list[RuntimeEvent]) -> None
 async def test_fake_runtime_stops_when_consumer_is_cancelled(tmp_path: Path) -> None:
     runtime = FakeRuntime([TextDelta(text="working"), Hang()])
     seen: list[RuntimeEvent] = []
-    first_event = asyncio.Event()
 
     async def consume() -> None:
         async for event in runtime.run(_request(tmp_path)):
             seen.append(event)
-            first_event.set()
 
     consumer = asyncio.create_task(consume())
-    await asyncio.wait_for(first_event.wait(), timeout=2)
+    # A caller that cannot see the stream (the Session Manager consumes it) waits for this.
+    await asyncio.wait_for(runtime.hanging.wait(), timeout=2)
+    assert seen == [TextDelta(text="working")]
     assert not runtime.cancelled
     consumer.cancel()
     with pytest.raises(asyncio.CancelledError):

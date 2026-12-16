@@ -28,7 +28,8 @@ class FakeRuntime:
 
     A script ends the way a real run can end: with exactly one `RuntimeResult`, with
     `Raise(error)` for a runtime that fails, or with `Hang()` for a run that never finishes.
-    `requests` records every request; `cancelled` turns true once a consumer stops a run.
+    `requests` records every request; `hanging` is set once a run reaches `Hang()`, so a test
+    can interrupt it at a known point; `cancelled` turns true once a consumer stops a run.
     """
 
     def __init__(self, script: Sequence[ScriptStep]) -> None:
@@ -39,6 +40,7 @@ class FakeRuntime:
             raise ValueError("a FakeRuntime script may hold only one final step, at the end")
         self._script = steps
         self.requests: list[RuntimeRequest] = []
+        self.hanging = asyncio.Event()
         self.cancelled = False
 
     async def run(self, request: RuntimeRequest) -> AsyncIterator[RuntimeEvent]:
@@ -46,6 +48,7 @@ class FakeRuntime:
         try:
             for step in self._script:
                 if isinstance(step, Hang):
+                    self.hanging.set()
                     await asyncio.get_running_loop().create_future()
                 elif isinstance(step, Raise):
                     raise step.error

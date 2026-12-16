@@ -118,9 +118,9 @@ class UserSettingRow(Base):
 
 
 # --- M2.2 Session Manager ---
-# References to tables a later milestone owns (tasks, agent_instances, workspaces,
-# execution_grants, resource_allocations) are plain nullable uuids until that milestone
-# adds the foreign key: docs/decisions/0013-deferred-foreign-keys.md.
+# References to tables a later milestone owns (tasks, execution_grants, resource_allocations)
+# are plain nullable uuids until that milestone adds the foreign key; agent_instances and
+# workspaces were linked by revision 0005: docs/decisions/0013-deferred-foreign-keys.md.
 
 
 class SessionRow(Base):
@@ -152,7 +152,9 @@ class SessionRow(Base):
         Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
     task_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
-    agent_instance_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    agent_instance_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agent_instances.id", ondelete="SET NULL")
+    )
     role: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     sdk_session_id: Mapped[str | None] = mapped_column(Text)
@@ -173,7 +175,9 @@ class SessionRow(Base):
     )
     grant_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     allocation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
-    workspace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL")
+    )
     recovery_count: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, server_default=text("0")
     )

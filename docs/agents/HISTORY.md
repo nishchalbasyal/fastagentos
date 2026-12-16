@@ -98,3 +98,10 @@
 ## 2026-12-16: M2.4 built and accepted (#22–#29 closed)
 
 - `m2.4-repo-manager` = 41929f5 (not pushed). check.sh 397 passed, verify-foundation passed on review ports; 46/47 plan test names (CAS test removed by ruling); mutation checks: hooks 31 failed, fsmonitor 33, dirty delivery 2, both on-base checks 1. Worker accidentally ran uv in `AI System`: venv now matches main lock (dry-run: no changes). Next: #31 and #32 merges (owner approval).
+
+## 2026-12-16: M2.3 and M2.4 integrated (#31, #32)
+
+- On `agent-docs`: b8126e2 merge M2.3, c1fb23c re-chain 0003→0002, f383815 merge M2.4, 4cba25a re-chain 0004→0003, 678b631 link revision 0005 (sessions → agent_instances, workspaces; SET NULL), 4b44e5d exact table test, Pillar interface import contract, CORE_PILLARS updates, tests adjusted for the new keys.
+- check.sh 548 passed, 1 skipped; 4 import contracts kept; verify-foundation passed.
+- Known gap: Repo Manager does not emit `repo.repository.prepared` / `repo.workspace.created` (not in the M2.4 plan).
+- Waiting: owner fast-forwards `main` and pushes; then #31 and #32 close.

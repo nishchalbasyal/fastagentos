@@ -442,3 +442,29 @@ async def test_evaluation_never_changes_the_workspace(seeded: Seeded, tmp_path: 
     assert fixture_git(run.workspace_path, "rev-parse", "HEAD") == head
     assert fixture_git(run.workspace_path, "status", "--porcelain") == status
     assert {p: p.read_bytes() for p in files} == files
+
+
+async def test_racing_evaluation_of_the_same_attempt_returns_the_stored_one(
+    seeded: Seeded, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = uuid.uuid4()
+    first_agent, _, _ = make_agent(seeded, [PASSED])
+    first = await first_agent.evaluate(make_request(seeded, task_id))
+
+    # The second evaluation read the store before the first one saved.
+    racing, _, _ = make_agent(seeded, [PASSED])
+
+    async def nothing_stored(*args: object, **kwargs: object) -> None:
+        monkeypatch.undo()
+        return None
+
+    monkeypatch.setattr(racing.store, "find", nothing_stored)
+    second = await racing.evaluate(make_request(seeded, task_id))
+
+    assert second == first
+    [row] = await evaluation_rows(seeded)
+    assert row.id == first.evaluation_id
+
+    monkeypatch.setattr(racing.store, "find", nothing_stored)
+    with pytest.raises(EvaluationConflictError):
+        await racing.evaluate(make_request(seeded, task_id, commit="c" * 40))

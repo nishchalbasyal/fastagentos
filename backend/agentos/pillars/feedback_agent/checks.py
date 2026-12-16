@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from agentos.core.secret_patterns import find_secret
 from agentos.infrastructure.checks import CheckRun, CheckRunner, CheckSpec
 from agentos.pillars.feedback_agent.interface import CheckRequest, CheckResult, Flag
 
@@ -43,6 +44,12 @@ async def _rerun(
         return _crash(error)
 
 
+def _safe_summary(summary: str) -> str:
+    """A runner summary, unless it holds a likely secret: then only the rule is kept."""
+    rule = find_secret(summary.encode("utf-8", "replace"))
+    return summary if rule is None else f"[redacted: likely secret ({rule})]"
+
+
 def _result(
     request: CheckRequest, run: CheckRun, status: str, runs: int, duration: int
 ) -> CheckResult:
@@ -54,7 +61,7 @@ def _result(
             "status": status,
             "exit_code": run.exit_code,
             "duration_ms": duration,
-            "summary": run.summary,
+            "summary": _safe_summary(run.summary),
             "runs": runs,
         }
     )

@@ -4,6 +4,7 @@ import uuid
 
 from pydantic import TypeAdapter
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agentos.infrastructure.storage.postgres.models import EvaluationRow, HumanFeedbackRow
@@ -15,7 +16,7 @@ from agentos.pillars.feedback_agent.interface import (
     HumanFeedbackInput,
     Verdict,
 )
-from agentos.pillars.feedback_agent.store import EvaluationRecord
+from agentos.pillars.feedback_agent.store import DuplicateEvaluationError, EvaluationRecord
 
 _CHECKS = TypeAdapter(tuple[CheckResult, ...])
 _FINDINGS = TypeAdapter(tuple[Finding, ...])
@@ -81,7 +82,14 @@ class PostgresEvaluationStore:
         row.scope_report = {"violations": list(record.scope_violations)}
         row.findings = [finding.model_dump(mode="json") for finding in record.findings]
         row.session_ids = list(record.session_ids)
-        await session.flush()
+        try:
+            await session.flush()
+        except IntegrityError as error:
+            if "uq_evaluations_task_id" in str(error.orig):
+                raise DuplicateEvaluationError(
+                    f"Task {record.task_id} attempt {record.attempt} is already stored."
+                ) from error
+            raise
 
     async def view(self, evaluation_id: uuid.UUID) -> EvaluationView | None:
         async with self._session_factory() as session:

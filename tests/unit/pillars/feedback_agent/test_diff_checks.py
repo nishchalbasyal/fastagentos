@@ -53,3 +53,71 @@ def test_large_diff_and_binary_are_informational() -> None:
         assert not result.forbidden_content
         assert result.findings
         assert all(f.kind == "diff" and f.status == "info" for f in result.findings)
+
+
+def test_secret_in_a_file_with_a_quoted_path_is_found() -> None:
+    diff = (
+        b'diff --git "a/t\\303\\251.txt" "b/t\\303\\251.txt"\n'
+        b"new file mode 100644\n"
+        b"--- /dev/null\n"
+        b'+++ "b/t\\303\\251.txt"\n'
+        b"@@ -0,0 +1 @@\n"
+        b"+k=sk-ant-api03-supersecretvalue\n"
+    )
+    analysis = analyse_diff(["té.txt"], diff)
+
+    assert analysis.forbidden_content
+    [finding] = analysis.findings
+    assert finding.file == "té.txt"
+    assert "supersecretvalue" not in finding.model_dump_json()
+
+
+def test_added_line_starting_with_plus_plus_is_scanned() -> None:
+    diff = (
+        b"diff --git a/app.py b/app.py\n"
+        b"--- a/app.py\n"
+        b"+++ b/app.py\n"
+        b"@@ -1 +1,2 @@\n"
+        b" x = 1\n"
+        b"+++ sk-ant-api03-supersecretvalue\n"
+    )
+    analysis = analyse_diff(["app.py"], diff)
+
+    assert analysis.forbidden_content
+    assert [(f.file, f.line) for f in analysis.findings] == [("app.py", 2)]
+
+
+def test_secret_before_any_file_header_still_fails_closed() -> None:
+    analysis = analyse_diff([], b"+KEY = 'sk-ant-api03-supersecretvalue'\n")
+
+    assert analysis.forbidden_content
+
+
+def test_deleting_an_env_file_is_not_forbidden() -> None:
+    diff = (
+        b"diff --git a/.env b/.env\n"
+        b"deleted file mode 100644\n"
+        b"--- a/.env\n"
+        b"+++ /dev/null\n"
+        b"@@ -1 +0,0 @@\n"
+        b"-TOKEN=x\n"
+    )
+    analysis = analyse_diff([".env"], diff)
+
+    assert not analysis.forbidden_content
+    assert analysis.findings == ()
+
+
+def test_adding_an_env_file_is_forbidden() -> None:
+    diff = (
+        b"diff --git a/.env b/.env\n"
+        b"new file mode 100644\n"
+        b"--- /dev/null\n"
+        b"+++ b/.env\n"
+        b"@@ -0,0 +1 @@\n"
+        b"+DEBUG=1\n"
+    )
+    analysis = analyse_diff([".env"], diff)
+
+    assert analysis.forbidden_content
+    assert [(f.file, f.detail) for f in analysis.findings] == [(".env", "environment file")]

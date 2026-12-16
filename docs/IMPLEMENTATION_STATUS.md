@@ -571,7 +571,18 @@ This branch implements the Feedback Agent Pillar (`backend/agentos/pillars/feedb
 ### Verification
 
 - End-to-end tests (`tests/integration/pillars/feedback_agent/test_feedback_agent.py`) use a real Repo Manager on a hostile fixture repository, a real Session Manager on `FakeRuntime`, scripted checks and real PostgreSQL. They cover all four verdicts, a flaky test re-run once, human feedback and its event, the evaluation view, no secret text in the stored evaluation, events or Sessions, and a Workspace left unchanged by evaluation.
-- `uv run pytest tests/unit/pillars/feedback_agent tests/integration/pillars/feedback_agent -q`: 55 passed.
-- `bash scripts/check.sh`: exit 0; **618 passed, 1 skipped** (the opt-in real-model test), with Ruff, strict mypy and the import contracts.
+- `uv run pytest tests/unit/pillars/feedback_agent tests/integration/pillars/feedback_agent -q`: 62 passed.
+- `bash scripts/check.sh`: exit 0; **625 passed, 1 skipped** (the opt-in real-model test), with Ruff, strict mypy and the import contracts.
 - `bash scripts/verify-foundation.sh`: **ALL CHECKS PASSED**.
 - `python3 scripts/check_doc_links.py .`: no broken links.
+
+### Final review
+
+A fresh reviewer read the whole branch. Four findings were fixed, each with a regression test that failed first:
+
+- The secret scan missed real git diffs: quoted (non-ASCII) paths and added lines starting with `++`. It now reads file headers only before the first `@@`, unquotes paths, and fails closed when a secret's file cannot be named.
+- Check summaries are stored with any likely secret replaced by `[redacted: likely secret (<rule>)]`.
+- Deleting or renaming away a `.env` file is no longer forbidden content; adding or changing one still is.
+- Two evaluations of the same new attempt at once: the second gets the stored result (or `EvaluationConflictError` at another commit) instead of a database error.
+
+Deferred minors: binary changes are not detected in `--binary` diffs, and their patch data counts toward the 200 KiB review limit; line numbers after `\ No newline at end of file` are off by one; a crash during the failed-test re-run is not retried; database errors in `evaluate` raise rather than return `error`; a replaced `error` row keeps its old `created_at`.

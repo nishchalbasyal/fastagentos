@@ -61,3 +61,18 @@ async def test_optional_check_failure_and_crash_do_not_change_the_verdict() -> N
     assert [r.status for r in crashed.results] == ["unavailable"]
     assert not crashed.evaluator_broke
     assert crashed.flags == ("check_unavailable",)
+
+
+async def test_secret_in_a_check_summary_is_redacted() -> None:
+    leaky = CheckRun(
+        status="failed",
+        exit_code=1,
+        duration_ms=3,
+        summary="AssertionError: 'AKIAABCDEFGHIJKLMNOP' != ''",
+        failed_tests=("t_a",),
+    )
+    outcome = await run_checks(FakeCheckRunner({"tests": [leaky, leaky]}), WORKSPACE, [TESTS])
+
+    [result] = outcome.results
+    assert "AKIA" not in result.model_dump_json()
+    assert result.summary.startswith("[redacted: likely secret")

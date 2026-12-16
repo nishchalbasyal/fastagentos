@@ -29,7 +29,11 @@ from agentos.pillars.feedback_agent.review import (
     build_review_prompt,
     parse_review,
 )
-from agentos.pillars.feedback_agent.store import EvaluationRecord, EvaluationStore
+from agentos.pillars.feedback_agent.store import (
+    DuplicateEvaluationError,
+    EvaluationRecord,
+    EvaluationStore,
+)
 from agentos.pillars.feedback_agent.verdict import ReviewOutcome, VerdictFacts, synthesize
 from agentos.pillars.repo_manager.interface import DiffSummary, ScopeReport
 from agentos.pillars.session_manager.interface import (
@@ -181,6 +185,34 @@ class FeedbackAgentService:
             findings=tuple(facts.findings),
             session_ids=tuple(facts.session_ids),
         )
+        try:
+            await self._store(req, record, flags)
+        except DuplicateEvaluationError:
+            # A concurrent evaluation of this attempt was stored first: its result stands.
+            stored = await self.store.find(req.task_id, req.attempt)
+            if stored is None or stored.evaluated_commit != req.evaluated_commit:
+                raise EvaluationConflictError(
+                    f"Task {req.task_id} attempt {req.attempt} was evaluated at another commit."
+                ) from None
+            return EvaluationResult(
+                evaluation_id=stored.evaluation_id,
+                verdict=stored.verdict,
+                flags=stored.flags,
+                findings=stored.findings,
+                check_results=stored.check_results,
+            )
+        return EvaluationResult(
+            evaluation_id=evaluation_id,
+            verdict=verdict,
+            flags=flags,
+            findings=record.findings,
+            check_results=record.check_results,
+        )
+
+    async def _store(
+        self, req: EvaluationRequest, record: EvaluationRecord, flags: tuple[Flag, ...]
+    ) -> None:
+        evaluation_id, verdict = record.evaluation_id, record.verdict
         async with self.bus.transaction() as transaction:
             await self.store.save(record, transaction.session)
             await transaction.record(
@@ -198,13 +230,6 @@ class FeedbackAgentService:
                     },
                 )
             )
-        return EvaluationResult(
-            evaluation_id=evaluation_id,
-            verdict=verdict,
-            flags=flags,
-            findings=record.findings,
-            check_results=record.check_results,
-        )
 
     async def record_human_feedback(self, fb: HumanFeedbackInput) -> None:
         async with self.bus.transaction() as transaction:

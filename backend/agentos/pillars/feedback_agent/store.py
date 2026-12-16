@@ -17,6 +17,10 @@ from agentos.pillars.feedback_agent.interface import (
 )
 
 
+class DuplicateEvaluationError(Exception):
+    """Another evaluation of the same `(task_id, attempt)` was stored first."""
+
+
 @dataclass(frozen=True)
 class EvaluationRecord:
     """One evaluation as it is written; `save` inserts it or replaces the row with its id."""

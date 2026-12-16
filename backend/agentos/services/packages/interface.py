@@ -36,6 +36,10 @@ class ValidatedPackage(BaseModel, frozen=True):
     permissions: dict[str, JsonValue]
     workflows: dict[str, dict[str, JsonValue]]
     benchmarks: dict[str, dict[str, JsonValue]]
+    instructions_body: str = ""
+    skills: tuple[dict[str, JsonValue], ...] = ()
+    installation_source: Literal["builtin", "file", "hub"] | None = None
+    installation_source_ref: str | None = None
 
 
 class PackageInstallationResult(BaseModel, frozen=True):

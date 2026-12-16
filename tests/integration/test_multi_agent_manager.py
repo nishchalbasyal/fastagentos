@@ -1,11 +1,14 @@
 """M2.3 package installation integration tests."""
 
+import hashlib
+import json
 import shutil
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 from uuid import UUID
 
+import pytest
 from sqlalchemy import select
 
 from agentos.infrastructure.events import EventBus
@@ -13,7 +16,12 @@ from agentos.infrastructure.storage.postgres.engine import (
     create_engine,
     create_session_factory,
 )
-from agentos.infrastructure.storage.postgres.models import PackageInstallationRow
+from agentos.infrastructure.storage.postgres.models import (
+    AgentRow,
+    AgentSkillRow,
+    AgentVersionRow,
+    PackageInstallationRow,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -75,3 +83,120 @@ async def test_reference_package_installs_and_records_installation(
         "version": row.version,
         "digest_sha256": row.digest_sha256,
     }
+
+
+@pytest.mark.asyncio
+async def test_reference_package_install_records_install_and_registry(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from agentos.infrastructure.storage.postgres.models import EventRow
+    from agentos.services.packages.interface import PackageValidationError
+
+    installer_api = _installer_api()
+    catalog_api = import_module("agentos.services.packages.catalog")
+    manager_api = import_module("agentos.pillars.multi_agent_manager.manager")
+    repository_api = import_module("agentos.pillars.multi_agent_manager.repositories")
+    engine = create_engine(migrated_db_url)
+    session_factory = create_session_factory(engine)
+    event_bus = EventBus(session_factory)
+    subscription = event_bus.subscribe(
+        types={"packages.installation.completed", "workforce.version.registered"}
+    )
+    source = tmp_path / "frontend-developer"
+    shutil.copytree(_REPO_ROOT / "agent_templates" / "frontend-developer", source)
+    packages_root = tmp_path / "packages"
+    installer = installer_api.PackageInstaller(
+        packages_root=packages_root,
+        agentos_version="0.1.0",
+        approval_port=_Approval(),
+        recorder=installer_api.EventBusInstallationRecorder(event_bus),
+    )
+    try:
+        installed = await installer.install(
+            source,
+            source="builtin",
+            source_ref="agent_templates/frontend-developer",
+        )
+        install_event = await anext(subscription)
+        manager = manager_api.MultiAgentManager(
+            package_catalog=catalog_api.PackageCatalog(
+                packages_root=packages_root,
+                agentos_version="0.1.0",
+                session_factory=session_factory,
+            ),
+            repository=repository_api.AgentRepository(event_bus=event_bus),
+        )
+        version_id = await manager.handle_installation_completed(install_event)
+        registration_event = await anext(subscription)
+        replayed_version_id = await manager.handle_installation_completed(install_event)
+
+        async with session_factory() as session:
+            installation = await session.get(PackageInstallationRow, installed.installation_id)
+            agent = await session.scalar(
+                select(AgentRow).where(AgentRow.slug == "frontend-developer")
+            )
+            version = await session.get(AgentVersionRow, version_id)
+            skills = list((await session.scalars(select(AgentSkillRow))).all())
+            events = list((await session.scalars(select(EventRow).order_by(EventRow.id))).all())
+
+        agent_file = installed.installed_path / "agent.yaml"
+        agent_file.chmod(0o644)
+        agent_file.write_text(agent_file.read_text(encoding="utf-8") + "\n# tampered\n")
+        with pytest.raises(PackageValidationError):
+            await manager.handle_installation_completed(install_event)
+    finally:
+        subscription.close()
+        await engine.dispose()
+
+    assert replayed_version_id == version_id
+    assert installation is not None
+    assert installation.source == "builtin"
+    assert installation.source_ref == "agent_templates/frontend-developer"
+    assert agent is not None
+    assert agent.slug == "frontend-developer"
+    assert agent.role == "frontend-developer"
+    assert agent.origin == "builtin"
+    assert version is not None
+    assert version.source == "builtin"
+    assert version.package_installation_id == installed.installation_id
+    assert version.instructions == (source / "instructions" / "system.md").read_text(
+        encoding="utf-8"
+    )
+    assert len(skills) == 1
+    skill = skills[0]
+    skill_text = (source / "skills" / "accessible-ui-components" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    skill_body = skill_text.split("---", 2)[2].lstrip("\n")
+    assert skill.name == "accessible-ui-components"
+    assert skill.description == (
+        "Checklist and patterns for building accessible React components "
+        "(semantics, labels, keyboard, focus, contrast). Use when creating or "
+        "changing interactive UI."
+    )
+    assert skill.content == skill_body
+    expected_content_hash = hashlib.sha256(
+        json.dumps(
+            {
+                "definition": version.definition,
+                "instructions": version.instructions,
+                "skills": [
+                    {
+                        "name": skill.name,
+                        "content_sha256": hashlib.sha256(skill_body.encode("utf-8")).hexdigest(),
+                    }
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    assert version.content_sha256 == expected_content_hash
+    assert registration_event.type == "workforce.version.registered"
+    assert registration_event.actor == "multi_agent_manager"
+    assert len(events) == 2
+    assert [event.type for event in events] == [
+        "packages.installation.completed",
+        "workforce.version.registered",
+    ]

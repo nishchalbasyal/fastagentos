@@ -132,6 +132,11 @@ class _Agent(_StrictModel):
     workflows: _AgentWorkflows = Field(default_factory=_AgentWorkflows)
 
 
+class _SkillFrontMatter(_StrictModel):
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+
+
 class _FilesystemPermissions(_StrictModel):
     read: list[str]
     write: list[str]
@@ -571,6 +576,59 @@ def _validate_package_documents(
     return manifest, agent, permissions, workflows, benchmarks
 
 
+def _extract_agent_content(
+    inventory: dict[str, bytes], manifest: _Manifest, agent: _Agent
+) -> tuple[str, tuple[dict[str, object], ...]]:
+    try:
+        instructions = _get_package_file(inventory, agent.instructions).decode(
+            "utf-8", errors="strict"
+        )
+    except UnicodeDecodeError as exc:
+        raise PackageValidationError(f"{agent.instructions}: invalid UTF-8 encoding") from exc
+
+    skills: list[dict[str, object]] = []
+    for name in manifest.contents.skills:
+        relative_path = f"skills/{name}/SKILL.md"
+        try:
+            text = _get_package_file(inventory, relative_path).decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise PackageValidationError(f"{relative_path}: invalid UTF-8 encoding") from exc
+        lines = text.splitlines(keepends=True)
+        if not lines or lines[0].rstrip("\r\n") != "---":
+            raise PackageValidationError(f"{relative_path}: missing YAML front matter")
+        closing_index = next(
+            (
+                index
+                for index, line in enumerate(lines[1:], start=1)
+                if line.rstrip("\r\n") == "---"
+            ),
+            None,
+        )
+        if closing_index is None:
+            raise PackageValidationError(f"{relative_path}: unterminated YAML front matter")
+        metadata = _load_yaml(
+            "".join(lines[1:closing_index]).encode("utf-8"),
+            f"{relative_path}:front matter",
+            _SkillFrontMatter,
+        )
+        if metadata.name != name:
+            raise PackageValidationError(f"{relative_path}: skill name does not match directory")
+        content = "".join(lines[closing_index + 1 :])
+        if content.startswith("\r\n"):
+            content = content[2:]
+        elif content.startswith("\n"):
+            content = content[1:]
+        skills.append(
+            {
+                "name": name,
+                "description": metadata.description,
+                "content": content,
+                "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            }
+        )
+    return instructions, tuple(skills)
+
+
 def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
     """Validate package safety, schemas, compatibility, content, and checksums."""
     try:
@@ -620,6 +678,7 @@ def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
     manifest, agent, permissions, workflows, benchmarks = _validate_package_documents(
         inventory, agentos_version
     )
+    instructions_body, skills = _extract_agent_content(inventory, manifest, agent)
     return ValidatedPackage(
         path=path,
         digest_sha256=hashlib.sha256(checksums).hexdigest(),
@@ -631,4 +690,6 @@ def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
         benchmarks={
             name: benchmark.model_dump(mode="json") for name, benchmark in benchmarks.items()
         },
+        instructions_body=instructions_body,
+        skills=skills,
     )

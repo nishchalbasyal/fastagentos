@@ -1,5 +1,6 @@
 """Public contracts for the MultiAgent Manager."""
 
+from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -34,10 +35,22 @@ class RosterProposal(BaseModel, frozen=True):
     gaps: tuple[str, ...] = ()
 
 
+class RosterVersion(BaseModel, frozen=True):
+    role: str
+    agent_version_id: UUID
+    created_at: datetime
+
+
+class RecruitmentRequest(BaseModel, frozen=True):
+    role: str
+    agent_version_id: UUID
+    count: int = Field(gt=0)
+
+
 class ApprovedRoster(BaseModel, frozen=True):
     versions_by_role: dict[str, UUID]
     tasks_by_role: dict[str, int]
-    project_max_concurrency: int | None = 3
+    project_max_concurrency: int | None = Field(default=3, gt=0)
 
 
 class TaskAssignmentContext(BaseModel, frozen=True):

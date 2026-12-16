@@ -9,15 +9,26 @@ from sqlalchemy import select
 from agentos.core.ids import new_id
 from agentos.infrastructure.events import Event, EventBus
 from agentos.infrastructure.storage.postgres.models import (
+    AgentInstanceRow,
     AgentRow,
     AgentSkillRow,
     AgentVersionRow,
 )
-from agentos.pillars.multi_agent_manager.interface import AgentDefinition, VersionSource
+from agentos.pillars.multi_agent_manager.interface import (
+    AgentDefinition,
+    AgentInstanceRef,
+    RecruitmentRequest,
+    RosterVersion,
+    VersionSource,
+)
 
 
 class AgentVersionConflict(ValueError):
     """A registered Agent version cannot be replaced with different content."""
+
+
+class UnknownAgentVersion(ValueError):
+    """A recruitment request names an unknown, disabled, or mismatched Agent version."""
 
 
 def _skill_rows(definition: AgentDefinition) -> list[dict[str, str]]:
@@ -162,3 +173,85 @@ class AgentRepository:
                 )
             )
             return version_id
+
+    async def active_versions(self, roles: tuple[str, ...]) -> list[RosterVersion]:
+        if not roles:
+            return []
+        async with self._event_bus.transaction() as transaction:
+            result = await transaction.session.execute(
+                select(AgentRow.role, AgentVersionRow.id, AgentVersionRow.created_at)
+                .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
+                .where(
+                    AgentRow.role.in_(roles),
+                    AgentRow.enabled.is_(True),
+                    AgentVersionRow.status == "active",
+                )
+                .order_by(
+                    AgentRow.role,
+                    AgentVersionRow.created_at.desc(),
+                    AgentVersionRow.id.asc(),
+                )
+            )
+            return [
+                RosterVersion(
+                    role=role,
+                    agent_version_id=version_id,
+                    created_at=created_at,
+                )
+                for role, version_id, created_at in result.all()
+            ]
+
+    async def recruit(
+        self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]
+    ) -> list[AgentInstanceRef]:
+        instances: list[AgentInstanceRef] = []
+        async with self._event_bus.transaction() as transaction:
+            for request in requests:
+                result = await transaction.session.execute(
+                    select(AgentVersionRow, AgentRow)
+                    .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
+                    .where(
+                        AgentVersionRow.id == request.agent_version_id,
+                        AgentVersionRow.status == "active",
+                        AgentRow.enabled.is_(True),
+                        AgentRow.role == request.role,
+                    )
+                    .with_for_update()
+                )
+                version_and_agent = result.one_or_none()
+                if version_and_agent is None:
+                    raise UnknownAgentVersion(
+                        "recruitment requires an enabled Agent and active matching version"
+                    )
+                version, agent = version_and_agent
+                for _ in range(request.count):
+                    instance_id = new_id()
+                    transaction.session.add(
+                        AgentInstanceRow(
+                            id=instance_id,
+                            project_id=project_id,
+                            agent_version_id=version.id,
+                            display_name=agent.display_name,
+                            status="idle",
+                        )
+                    )
+                    await transaction.session.flush()
+                    instance = AgentInstanceRef(
+                        id=instance_id,
+                        project_id=project_id,
+                        agent_version_id=version.id,
+                        display_name=agent.display_name,
+                        role=agent.role,
+                        status="idle",
+                    )
+                    instances.append(instance)
+                    await transaction.record(
+                        Event(
+                            type="workforce.agent.recruited",
+                            actor="multi_agent_manager",
+                            project_id=project_id,
+                            agent_instance_id=instance_id,
+                            payload={"agent_version_id": str(version.id)},
+                        )
+                    )
+        return instances

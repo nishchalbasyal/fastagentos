@@ -7,7 +7,13 @@ import pytest
 from pydantic import JsonValue
 
 from agentos.infrastructure.events import Event
-from agentos.pillars.multi_agent_manager.interface import AgentDefinition, VersionSource
+from agentos.pillars.multi_agent_manager.interface import (
+    AgentDefinition,
+    AgentInstanceRef,
+    RecruitmentRequest,
+    RosterVersion,
+    VersionSource,
+)
 from agentos.pillars.multi_agent_manager.manager import MultiAgentManager
 from agentos.services.packages.interface import ValidatedPackage
 
@@ -75,6 +81,14 @@ class _Repository:
             return version_id
         self.registrations[key] = (content_sha256, _VERSION_ID)
         return _VERSION_ID
+
+    async def active_versions(self, roles: tuple[str, ...]) -> list[RosterVersion]:
+        raise AssertionError("registry operations do not propose Rosters")
+
+    async def recruit(
+        self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]
+    ) -> list[AgentInstanceRef]:
+        raise AssertionError("registry operations do not recruit Specialists")
 
 
 def _package(

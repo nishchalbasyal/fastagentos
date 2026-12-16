@@ -6,6 +6,7 @@ import shutil
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -200,3 +201,176 @@ async def test_reference_package_install_records_install_and_registry(
         "packages.installation.completed",
         "workforce.version.registered",
     ]
+
+
+async def _reference_manager_stack(
+    migrated_db_url: str, tmp_path: Path
+) -> tuple[Any, Any, EventBus, Any, Any, Path, Any]:
+    installer_api = _installer_api()
+    catalog_api = import_module("agentos.services.packages.catalog")
+    manager_api = import_module("agentos.pillars.multi_agent_manager.manager")
+    repository_api = import_module("agentos.pillars.multi_agent_manager.repositories")
+    engine = create_engine(migrated_db_url)
+    session_factory = create_session_factory(engine)
+    event_bus = EventBus(session_factory)
+    subscription = event_bus.subscribe(
+        types={
+            "packages.installation.completed",
+            "workforce.version.registered",
+            "workforce.agent.recruited",
+        }
+    )
+    packages_root = tmp_path / "packages"
+    manager = manager_api.MultiAgentManager(
+        package_catalog=catalog_api.PackageCatalog(
+            packages_root=packages_root,
+            agentos_version="0.1.0",
+            session_factory=session_factory,
+        ),
+        repository=repository_api.AgentRepository(event_bus=event_bus),
+    )
+    source = tmp_path / "frontend-developer"
+    shutil.copytree(_REPO_ROOT / "agent_templates" / "frontend-developer", source)
+    installer = installer_api.PackageInstaller(
+        packages_root=packages_root,
+        agentos_version="0.1.0",
+        approval_port=_Approval(),
+        recorder=installer_api.EventBusInstallationRecorder(event_bus),
+    )
+    return engine, session_factory, event_bus, manager, installer, source, subscription
+
+
+@pytest.mark.asyncio
+async def test_roster_reports_role_gap_then_matches_reference(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from agentos.infrastructure.storage.postgres.models import AgentRow, AgentVersionRow
+    from agentos.pillars.multi_agent_manager.interface import RoleRequirement
+
+    (
+        engine,
+        session_factory,
+        _event_bus,
+        manager,
+        installer,
+        source,
+        subscription,
+    ) = await _reference_manager_stack(migrated_db_url, tmp_path)
+    requirements = (
+        RoleRequirement(role="frontend-developer", task_count=1),
+        RoleRequirement(role="backend-developer", task_count=1),
+    )
+    try:
+        before = await manager.propose_roster(requirements)
+        await installer.install(
+            source,
+            source="builtin",
+            source_ref="agent_templates/frontend-developer",
+        )
+        installation_event = await anext(subscription)
+        version_id = await manager.handle_installation_completed(installation_event)
+        after = await manager.propose_roster(requirements)
+        async with session_factory() as session:
+            version = await session.get(AgentVersionRow, version_id)
+            agent = await session.scalar(
+                select(AgentRow).where(AgentRow.slug == "frontend-developer")
+            )
+            assert version is not None
+            assert agent is not None
+            version.status = "disabled"
+            agent.enabled = False
+            await session.commit()
+        disabled = await manager.propose_roster(requirements)
+    finally:
+        subscription.close()
+        await engine.dispose()
+
+    assert before.versions_by_role == {}
+    assert before.gaps == ("frontend-developer", "backend-developer")
+    assert after.versions_by_role == {"frontend-developer": version_id}
+    assert disabled.versions_by_role == {}
+    assert disabled.gaps == ("frontend-developer", "backend-developer")
+
+
+@pytest.mark.asyncio
+async def test_recruitment_persists_reference_specialist_instances(
+    migrated_db_url: str, tmp_path: Path
+) -> None:
+    from decimal import Decimal
+
+    from agentos.core.ids import new_id
+    from agentos.infrastructure.storage.postgres.models import (
+        AgentInstanceRow,
+        EventRow,
+        ProjectRow,
+    )
+    from agentos.pillars.multi_agent_manager.interface import ApprovedRoster
+
+    (
+        engine,
+        session_factory,
+        event_bus,
+        manager,
+        installer,
+        source,
+        subscription,
+    ) = await _reference_manager_stack(migrated_db_url, tmp_path)
+    try:
+        await installer.install(
+            source,
+            source="builtin",
+            source_ref="agent_templates/frontend-developer",
+        )
+        installation_event = await anext(subscription)
+        version_id = await manager.handle_installation_completed(installation_event)
+        project_id = new_id()
+        async with session_factory() as session:
+            session.add(
+                ProjectRow(
+                    id=project_id,
+                    name="M2.3 recruitment test",
+                    slug="m23-recruitment-test",
+                    goal="Verify Specialist recruitment.",
+                    repo_path=str(tmp_path),
+                    base_branch="main",
+                    budget_usd=Decimal("10"),
+                    max_concurrency=2,
+                )
+            )
+            await session.commit()
+
+        instances = await manager.recruit(
+            project_id,
+            ApprovedRoster(
+                versions_by_role={"frontend-developer": version_id},
+                tasks_by_role={"frontend-developer": 5, "backend-developer": 1},
+                project_max_concurrency=2,
+            ),
+        )
+        events = await event_bus.replay()
+        async with session_factory() as session:
+            rows = list(
+                (
+                    await session.scalars(
+                        select(AgentInstanceRow).where(AgentInstanceRow.project_id == project_id)
+                    )
+                ).all()
+            )
+            recruited_events = list(
+                (
+                    await session.scalars(
+                        select(EventRow).where(EventRow.type == "workforce.agent.recruited")
+                    )
+                ).all()
+            )
+    finally:
+        subscription.close()
+        await engine.dispose()
+
+    assert len(instances) == len(rows) == 2
+    assert all(instance.status == "idle" for instance in instances)
+    assert all(row.status == "idle" for row in rows)
+    assert all(row.agent_version_id == version_id for row in rows)
+    assert len(recruited_events) == 2
+    assert len([event for event in events if event.type == "workforce.agent.recruited"]) == 2
+    assert all(event.project_id == project_id for event in recruited_events)

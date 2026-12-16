@@ -4,7 +4,16 @@ from typing import Protocol
 from uuid import UUID
 
 from agentos.infrastructure.events import Event
-from agentos.pillars.multi_agent_manager.interface import AgentDefinition, VersionSource
+from agentos.pillars.multi_agent_manager.interface import (
+    AgentDefinition,
+    AgentInstanceRef,
+    ApprovedRoster,
+    RecruitmentRequest,
+    RoleRequirement,
+    RosterProposal,
+    RosterVersion,
+    VersionSource,
+)
 from agentos.services.packages.interface import (
     PackageConflictError,
     PackageInstallationError,
@@ -21,6 +30,12 @@ class _AgentRepository(Protocol):
         self, definition: AgentDefinition, source: VersionSource
     ) -> UUID: ...
 
+    async def active_versions(self, roles: tuple[str, ...]) -> list[RosterVersion]: ...
+
+    async def recruit(
+        self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]
+    ) -> list[AgentInstanceRef]: ...
+
 
 class MultiAgentManager:
     def __init__(self, *, package_catalog: _PackageCatalog, repository: _AgentRepository) -> None:
@@ -29,6 +44,38 @@ class MultiAgentManager:
 
     async def register_version(self, definition: AgentDefinition, source: VersionSource) -> UUID:
         return await self._repository.register_version(definition, source)
+
+    async def propose_roster(self, plan: tuple[RoleRequirement, ...]) -> RosterProposal:
+        roles = tuple(dict.fromkeys(requirement.role for requirement in plan))
+        candidates = await self._repository.active_versions(roles)
+        selected: dict[str, RosterVersion] = {}
+        for candidate in candidates:
+            current = selected.get(candidate.role)
+            if (
+                current is None
+                or candidate.created_at > current.created_at
+                or (
+                    candidate.created_at == current.created_at
+                    and candidate.agent_version_id < current.agent_version_id
+                )
+            ):
+                selected[candidate.role] = candidate
+        versions = {role: selected[role].agent_version_id for role in roles if role in selected}
+        gaps = tuple(role for role in roles if role not in selected)
+        return RosterProposal(versions_by_role=versions, gaps=gaps)
+
+    async def recruit(self, project_id: UUID, roster: ApprovedRoster) -> list[AgentInstanceRef]:
+        concurrency_limit = roster.project_max_concurrency or 3
+        requests = tuple(
+            RecruitmentRequest(
+                role=role,
+                agent_version_id=version_id,
+                count=min(task_count, concurrency_limit),
+            )
+            for role, task_count in roster.tasks_by_role.items()
+            if task_count > 0 and (version_id := roster.versions_by_role.get(role)) is not None
+        )
+        return await self._repository.recruit(project_id, requests)
 
     async def handle_installation_completed(self, event: Event) -> UUID:
         if event.type != "packages.installation.completed":

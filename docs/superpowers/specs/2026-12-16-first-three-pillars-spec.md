@@ -1,7 +1,7 @@
 # AgentOS Phase 2 — The first three Pillars (spec)
 
 Date: 2026-12-16
-Status: Draft, under owner review. It becomes `ready-for-agent` when the owner approves it.
+Status: ready-for-agent (approved by the owner on 2026-12-16)
 Scope: M2.2 Session Manager, M2.3 MultiAgent Manager and M2.4 Repo Manager, each built on its own branch and shown on its own at the 2026-12-18 demo. Words follow [GLOSSARY.md](../../../GLOSSARY.md). The step-by-step implementation plans are separate and are not repeated here: M2.2's is committed on its branch; M2.3's and M2.4's are committed to their branches once revised and checked.
 
 ## Problem Statement

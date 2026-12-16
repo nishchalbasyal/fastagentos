@@ -8,6 +8,8 @@ Read these three first, in order:
 2. [IMPLEMENTATION_STATUS.md §1](IMPLEMENTATION_STATUS.md#1-current-state-in-one-paragraph): what exists today.
 3. [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md): the order the milestones are built in (the diagram near the top).
 
+Keep [GLOSSARY.md](../GLOSSARY.md) at hand: the project's core words, a line or two each.
+
 After that, read only what your task needs. The documents below are grouped by when they matter. Most of them describe the full design, including parts that will not be built for months.
 
 ## Needed now: the core pillars (M2.2 to M2.6)

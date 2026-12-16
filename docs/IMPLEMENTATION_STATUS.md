@@ -361,3 +361,23 @@ Each rule is covered by a named test in `tests/unit/core/test_settings.py` or `t
 ## 11. Next milestone
 
 **M2.2 Session Manager, M2.3 MultiAgent Manager and M2.4 Repo Manager**, the first three pillars, built in parallel. Each milestone has its own branch and worktree, keeps to its own files and migration number, and appends only its own `## M2.x` section to this document. Scope of each: [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md); the M2.2 starting point is in [NEXT_PHASE_HANDOFF.md §3](NEXT_PHASE_HANDOFF.md#3-m22-session-manager-starting-point). The three plans are drafted and reviewed and are being revised; each is committed to `docs/superpowers/plans/` on its own branch. M2.1 is complete: see §10.4 to §10.6 and §10.9 for the acceptance results.
+
+## M2.3 MultiAgent Manager
+
+**Status:** implementation and acceptance complete on the local `m2.3-multiagent-manager` branch. This branch is based on `1338ea6689e537efe8d9f1fdaeb88f7345060e91`, the merge-base with `main`; it has not been merged or pushed. Per the shared-file contract, this section is the only M2.3 change to this document; the global milestone summary remains for the controller to reconcile at integration.
+
+The milestone implements package validation and approved staged installation, Agent version registration, deterministic Roster proposals and recruitment, fixed-concurrency admission, atomic assignment/release, and deterministic WorkerSpec assembly and retirement. Packages are statically checked not to import private storage models or name class-P tables in `text()` SQL. WorkerSpec uses the abstract model tier; concrete model mapping remains outside M2.3.
+
+**Verified commands** (all run with the isolated M2.3 test and verification Compose project/port variables):
+
+| Command | Result |
+|---|---|
+| `uv run pytest tests/unit/pillars/multi_agent_manager tests/unit/services/packages tests/integration/test_m23_migrations.py tests/integration/test_multi_agent_manager.py -q` | 71 passed |
+| `bash scripts/check.sh` | All checks passed; 406 tests passed |
+| `bash scripts/verify-foundation.sh` | `ALL CHECKS PASSED` |
+
+Migration `0003` upgrades and downgrades successfully on a fresh test database; all 6 tests in `tests/integration/test_m23_migrations.py` pass. On this branch it descends from `0001`, as required by the parallel-development contract; the controller re-chains it during integration.
+
+**Deferred foreign keys:** M2.3 uses FKs only to M2.1 `projects` and its own Agent/package tables. `events.task_id`, `events.agent_instance_id`, and `events.session_id` remain unbound UUIDs; the Task, Agent instance, and Session links are deferred to the controller's link migration `0005` or the owning milestone, per ADR 0013. No FK is added to another parallel Pillar's tables.
+
+**Open decisions and deferrals:** the per-role concrete model mapping/host-mode decision remains open (see §7, decision 7); M2.6 owns tier-to-model mapping. Availability tracking (failure counts, budget exhaustion, disabled-version suspension, and replay deduplication) is deferred. The schema's `provisioning` default is retained as specified in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md); M2.3 recruitment explicitly creates `idle` instances, and provisioning lifecycle belongs to M2.7.

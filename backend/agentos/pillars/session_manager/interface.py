@@ -53,6 +53,7 @@ class SessionResult(BaseModel, frozen=True):
     output_tokens: int = Field(default=0, ge=0)
     cache_read_tokens: int = Field(default=0, ge=0)
     cache_write_tokens: int = Field(default=0, ge=0)
+    sdk_session_id: str | None = None
 
 
 class SessionView(BaseModel, frozen=True):

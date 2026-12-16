@@ -11,7 +11,10 @@ type RuntimeStatus = Literal["completed", "failed", "budget_exhausted", "max_tur
 
 
 class RuntimeRequest(BaseModel, frozen=True):
-    """One model run: the prompt, its limits and the folders it may use."""
+    """One model run: the prompt, its limits and the folders it may use.
+
+    `max_budget_usd` is the Session's Cost limit, stored as `sessions.budget_usd`.
+    """
 
     prompt: str
     system_prompt: str
@@ -46,7 +49,8 @@ class UsageUpdate(BaseModel, frozen=True):
 class RuntimeResult(BaseModel, frozen=True):
     """The one final event of a run, with cumulative cost, turns and token counts.
 
-    `error_kind` is an exception class name or a fixed code, never an error message.
+    `cost_usd` is what the run spent, stored as `sessions.spent_usd`. `error_kind` is an
+    exception class name or a fixed code, never an error message.
     """
 
     kind: Literal["result"] = "result"

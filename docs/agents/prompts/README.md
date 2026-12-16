@@ -2,12 +2,13 @@
 
 How to send one: open the file, copy all of it, and paste it into the worker named by its folder. When the worker replies, paste the reply into a Claude session so Claude can review it.
 
-Claude (as controller) writes every new prompt here, in `codex/` or `copilot/`, and updates this table.
+Claude (as controller) writes every new prompt here, in `codex/` or `copilot/` (or at this level when either worker may take it), and updates this table.
 
 ## Current
 
 | Prompt | Worker / where it works | Issues | State |
 |---|---|---|---|
+| `m2.5-feedback-agent-implement.md` | Codex or Copilot (owner chooses), `agentos-m2.5` | #33–#42 | **Ready to send.** Plan approved and committed (41a3e82). |
 | `codex/codex-6-fix-round-2.md` | Codex, `agentos-m2.2-lifecycle` | #6 | Done in 2eca27f; accepted. |
 | `codex/codex-5-6-fix-round-1.md` | Codex, `agentos-m2.2-lifecycle` | #5, #6 | Done in d8d5794; accepted. #5 and #6 closed. |
 | `copilot/copilot-4-8-fix-round-1.md` | Copilot, `agentos-m2.2-adapter` | #4, #8 | Done in 514df6f, 5eaf5f1; accepted. Real call and probe passed; #4, #8 closed. |

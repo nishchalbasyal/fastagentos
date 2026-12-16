@@ -77,6 +77,15 @@ def spec(project_id: UUID, **changes: object) -> SessionSpec:
     return SessionSpec.model_validate(values)
 
 
+class FakeSnapshotter:
+    def __init__(self) -> None:
+        self.calls: list[tuple[UUID, str]] = []
+
+    async def snapshot(self, workspace_id: UUID, message: str) -> str | None:
+        self.calls.append((workspace_id, message))
+        return "a" * 40
+
+
 async def test_start_and_wait_complete_and_emit_events(
     session_factory: SessionFactory, bus: EventBus, tmp_path: Path
 ) -> None:
@@ -222,6 +231,28 @@ async def test_checkpoint_round_trip_and_latest_order(
         )
     assert [row.seq for row in rows] == [1, 2]
     assert second != first
+
+
+async def test_checkpoint_calls_snapshotter_only_with_workspace(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    snapshotter = FakeSnapshotter()
+    manager = SessionManager(
+        FakeRuntime([RuntimeResult(status="completed", cost_usd=Decimal("0.2"), turns=1)]),
+        session_factory,
+        bus,
+        tmp_path,
+        snapshotter=snapshotter,
+    )
+    without_workspace = await manager.start(spec(project_id))
+    await manager.checkpoint(without_workspace.session_id, "manual")
+    assert snapshotter.calls == []
+
+    workspace_id = new_id()
+    with_workspace = await manager.start(spec(project_id, workspace_id=workspace_id))
+    await manager.checkpoint(with_workspace.session_id, "progress")
+    assert snapshotter.calls == [(workspace_id, "checkpoint: progress")]
 
 
 async def test_suspend_interrupt_and_recover(

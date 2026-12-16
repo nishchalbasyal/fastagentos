@@ -90,3 +90,7 @@
 ## 2026-12-16: M2.3 plan accepted (#9 closed)
 
 - Codex committed the M2.3 plan on `m2.3-multiagent-manager` (5b18648); corrections A–H verified, links clean, ticket order matches. #9 closed. #10 and #13 startable. Both build prompts (M2.3, M2.4) ready to send.
+
+## 2026-12-16: M2.3 built and accepted (#10–#20 closed)
+
+- `m2.3-multiagent-manager` = f84554f (13 worker commits + controller status note; not pushed). check.sh 406 passed, verify-foundation passed on review ports; 58/60 plan test names (2 covered); 4 mutation checks all caught. #17 ruling: pure decide_admission called inside the locked transaction until M2.8. Next: #31 merge into main (owner approval; re-chain 0003 → 0002).

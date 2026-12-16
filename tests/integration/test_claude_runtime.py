@@ -27,8 +27,7 @@ async def test_real_structured_output_within_budget(tmp_path: Path) -> None:
         "required": ["answer"],
         "additionalProperties": False,
     }
-    sessions_root = tmp_path / "sessions"
-    cwd = sessions_root / "real-call"
+    cwd = tmp_path / "sessions" / "real-call"
     request = RuntimeRequest(
         prompt='Return the JSON object {"answer":"ready"}.',
         system_prompt="Return only the requested structured output.",
@@ -40,7 +39,7 @@ async def test_real_structured_output_within_budget(tmp_path: Path) -> None:
         cwd=cwd,
     )
     started = time.perf_counter()
-    events = [event async for event in ClaudeRuntime(sessions_root).run(request)]
+    events = [event async for event in ClaudeRuntime(tmp_path).run(request)]
     latency_ms = (time.perf_counter() - started) * 1000
     result = events[-1]
 

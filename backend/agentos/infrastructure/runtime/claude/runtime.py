@@ -19,10 +19,17 @@ from agentos.infrastructure.runtime.model import (
 class ClaudeRuntime:
     """Runs host Sessions in isolated, per-session Claude folders."""
 
-    def __init__(self, sessions_root: Path) -> None:
-        self._sessions_root = sessions_root.resolve()
+    def __init__(self, root: Path) -> None:
+        self._sessions_root = root.resolve() / "sessions"
 
     async def run(self, request: RuntimeRequest) -> AsyncIterator[RuntimeEvent]:
+        if self._sessions_root.is_symlink():
+            raise ValueError("sessions root must not be a symlink")
+        self._sessions_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not self._sessions_root.is_dir():
+            raise ValueError("sessions root must be a directory")
+        self._sessions_root.chmod(0o700)
+
         cwd = request.cwd.resolve()
         config_dir = request.config_dir.resolve()
         if cwd.parent != self._sessions_root or cwd.name in {"", ".", ".."}:
@@ -47,6 +54,7 @@ class ClaudeRuntime:
             tools=[],
             setting_sources=[],
             mcp_servers={},
+            strict_mcp_config=True,
             env={
                 "CLAUDE_CONFIG_DIR": str(config_dir),
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",

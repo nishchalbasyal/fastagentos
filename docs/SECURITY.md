@@ -66,7 +66,15 @@
   - Agent SDK sessions receive `ANTHROPIC_BASE_URL` (the gateway) and a per-session `ANTHROPIC_AUTH_TOKEN`, never the real key.
 - **Later:** the OS keychain (macOS Keychain; libsecret on Linux) for the model credential and the Hub token, plus a Settings screen to set them.
 - **Never:** hardcoded secrets; secrets in PostgreSQL, packages, events, logs, `session.json`, transcripts or exports.
-- **Not supported:** reusing a personal claude.ai subscription login. Anthropic's Agent SDK documentation: "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK."
+- **Authentication methods** ([ADR 0014](decisions/0014-model-providers-and-agent-runtimes.md)): only the methods each **Model provider** officially permits for third-party products.
+  - **Anthropic:** API key or a cloud provider.
+  - **OpenAI:** API key; later, Sign in with ChatGPT.
+- **Red lines, for every provider.** AgentOS never:
+  - extracts or copies credentials from the Keychain or another program's credential files;
+  - impersonates an official client;
+  - routes subscription credentials through an unsupported integration;
+  - puts any subscription credential into a container or the Agent Gateway.
+- **Not supported:** offering claude.ai login inside AgentOS. Anthropic's Agent SDK documentation: "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." The only subscription path under consideration is the narrow, off-by-default mode in [ADR 0017](decisions/0017-claude-code-subscription-mode.md) (Proposed).
 - **Rotation:** a key change takes effect on backend restart. Active session tokens are unaffected, because they never contained the key.
 
 ## 6. Permissions and approvals

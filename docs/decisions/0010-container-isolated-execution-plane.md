@@ -1,6 +1,6 @@
 # 0010. Container-isolated execution plane with a credential-injecting Agent Gateway
 
-- Status: Accepted
+- Status: Superseded by [0015](0015-provider-neutral-gateway-and-runner-images.md)
 - Date: 2026-12-14
 
 ## Context

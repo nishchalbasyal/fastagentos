@@ -1,6 +1,6 @@
 # 0003. Claude Agent SDK behind an AgentRuntime adapter
 
-- Status: Accepted
+- Status: Superseded by [0014](0014-model-providers-and-agent-runtimes.md)
 - Date: 2026-12-14
 
 ## Context

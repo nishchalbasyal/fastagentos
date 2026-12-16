@@ -52,3 +52,18 @@
 - Codex fix rounds d8d5794 and 2eca27f (#5, #6) and Copilot fix round 514df6f + 5eaf5f1 (#4, #8) reviewed by Claude in separate review checkouts: check.sh passes on each, and deliberately breaking each fix fails its tests (A4's chmod is the one fix no test guards on its own; the folder is still created 0700).
 - Merged into `m2.2-session-manager` (3d3cc19, not pushed): check.sh 405 passed, 1 skipped (owner-only real call); verify-foundation all passed. #5 and #6 closed with verification comments.
 - Open for the demo: the owner's real call (#4) with cost and latency recorded. Open for the full milestone: the probe (#8) and #7 (status section, SECURITY.md §5 deviation, whole-branch review).
+
+## 2026-12-16: #7 Session Manager ready to merge (pending the owner's real call)
+
+- Status section `## M2.2 Session Manager` written in `docs/IMPLEMENTATION_STATUS.md`. The real call and the probe are recorded as "not run yet".
+- Whole-branch review by two fresh reviewers (standards, spec). All Task 6 checks passed. Fixed with failing tests first (990cc7d):
+  - Sessions become `active`;
+  - started and checkpointed events carry `session_id` and `role`;
+  - `turns` is an int;
+  - resume is rejected until M2.10;
+  - the package root exports only the interface;
+  - no `jsonschema` import;
+  - probe gate and missing-Docker tests.
+- Recorded in the plan (538e307): the integration-only test layout and the executor split. The plan's checkboxes are now current. Refactors deferred until after the demo.
+- `m2.2-session-manager` = 538e307: `check.sh` 410 passed, 1 skipped; `verify-foundation` passed. Not pushed.
+- #7 stays open only because #4 blocks it: the owner's real call, with its cost and latency recorded.

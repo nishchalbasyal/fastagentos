@@ -19,6 +19,10 @@ The backend finds Docker through the active Docker context (the macOS socket und
 - Never start, stop or reconfigure Docker. Read-only probes only.
 
 ## Setup (once)
+**Update 2026-12-17:** the controller already created the worktree `/Users/nishchalbasyal/code/agentos-cpp-05` on branch `cross-platform-prefactor/05-docker-endpoint-discovery` and ran `uv sync` there. Skip the two `git` commands below; just `cd` into it and export. If you work in a sandbox:
+- also `export UV_CACHE_DIR=/Users/nishchalbasyal/code/agentos-cpp-05/.venv/uv-cache UV_OFFLINE=1` (the sandbox cannot write `~/.cache/uv`);
+- the sandbox cannot reach the local test database, so verify with `bash scripts/check.sh tests/unit` (static checks + unit tests; must exit 0) instead of the full check. The controller runs the full suite before accepting.
+
 Run in a terminal:
 ```
 git -C "/Users/nishchalbasyal/code/AI System" fetch origin

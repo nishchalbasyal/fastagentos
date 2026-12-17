@@ -8,9 +8,13 @@ Claude (as controller) writes every new prompt here, in `codex/` or `copilot/` (
 
 | Prompt | Worker / where it works | Issues | State |
 |---|---|---|---|
-| `copilot/copilot-60-openai-key-redaction.md` | Copilot, `agentos-m251-04` (it creates the worktree) | #60 | **Ready to send.** Send first: smallest ticket. |
-| `copilot/copilot-59-package-format-v1alpha2.md` | Copilot, `agentos-m251-03` (it creates the worktree) | #59 | **Ready to send** after #60 (or in parallel in a second chat). Blocks #63 and #67. |
-| `codex/codex-61-docker-endpoint-discovery.md` | Codex, `agentos-cpp-05` (it creates the worktree) | #61 | **Ready to send.** Blocks #68, #74, #87. Windows hand check is owner-run. |
+| `copilot/copilot-60-fix-round-1.md` | Copilot, same chat, `agentos-m251-04` | #60 | **Ready to send.** Fixes the over-broad `sk-` pattern (redacted branch names like `task-…`). |
+| `copilot/copilot-59-resume.md` | Copilot, same chat, `agentos-m251-03` | #59 | **Ready to send.** `.venv` built by the controller; uv cache workaround. Blocks #63 and #67. |
+| `copilot/copilot-60-openai-key-redaction.md` | Copilot, `agentos-m251-04` | #60 | Sent; first round uncommitted, see fix round 1. |
+| `copilot/copilot-59-package-format-v1alpha2.md` | Copilot, `agentos-m251-03` | #59 | Sent; blocked by sandbox, see resume prompt. |
+| `codex/codex-61-docker-endpoint-discovery.md` | Codex, `agentos-cpp-05` (controller created it and its `.venv`) | #61 | **Ready to send / resend.** Blocks #68, #74, #87. Windows hand check is owner-run. |
+
+Sandboxed workers cannot reach the local test database or write `~/.cache/uv`: they verify with `bash scripts/check.sh tests/unit` and `UV_CACHE_DIR=<worktree>/.venv/uv-cache`; the controller runs the full suite before accepting.
 | `m2.5-feedback-agent-implement.md` | Codex or Copilot (owner chooses), `agentos-m2.5` | #33–#42 | **Ready to send.** Plan approved and committed (41a3e82). |
 | `codex/codex-6-fix-round-2.md` | Codex, `agentos-m2.2-lifecycle` | #6 | Done in 2eca27f; accepted. |
 | `codex/codex-5-6-fix-round-1.md` | Codex, `agentos-m2.2-lifecycle` | #5, #6 | Done in d8d5794; accepted. #5 and #6 closed. |

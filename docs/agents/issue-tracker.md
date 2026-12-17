@@ -22,10 +22,8 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 ## Who closes issues (this repository)
 
-- **17–19 December 2026:** Claude is away, and the reviewing worker closes issues under the rules in [BLUEPRINT.md](BLUEPRINT.md#pushing-merging-and-closing).
-- Builders (Codex, Copilot, OpenCode and Claude subagents) never create, edit, comment on or close GitHub issues. They report in their task report.
-- Claude, acting as controller, closes an issue only after verifying the implementation, the tests and a review, and closes it with a comment saying what was verified.
-- Issues #30–#32 (merging each Pillar into `main`) close only after the owner approves.
+- The merge of an accepted PR closes its issues. The worker who has the task checks this and finishes them: [BLUEPRINT.md](BLUEPRINT.md#pushing-merging-and-closing).
+- A worker changes only the issues they were given, and only this: the labels `in progress` and `in review`, the start and finish comments, and closing after the merge. Creating issues and editing their text is for the owner and the controller (Claude, or whoever the owner names).
 - Closing an issue unblocks the issues it blocks.
 
 ## Pull requests as a triage surface

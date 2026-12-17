@@ -255,6 +255,7 @@ class TaskView(BaseModel, frozen=True):
 class PlanRosterEntryView(BaseModel, frozen=True):
     task_id: uuid.UUID
     agent_version_id: uuid.UUID | None = None
+    role: str | None = None
     capabilities: tuple[str, ...] = ()
     uncovered_capabilities: tuple[str, ...] = ()
     permissions: dict[str, JsonValue] = Field(default_factory=dict)
@@ -281,6 +282,25 @@ class PlanView(BaseModel, frozen=True):
     created_by_session_id: uuid.UUID | None = None
     decided_at: datetime | None = None
     decision_note: str | None = None
+
+
+class TaskEdit(BaseModel):
+    """A user's edit to one Task before Plan approval; omitted fields stay unchanged."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str | None = None
+    description: str | None = None
+    role: str | None = None
+    required_capabilities: tuple[str, ...] | None = None
+    acceptance_criteria: tuple[str, ...] | None = None
+    depends_on: tuple[str, ...] | None = None
+    write_paths: tuple[str, ...] | None = None
+    suggested_workflow: str | None = None
+    reviewer_capability: str | None = None
+    estimated_cost_usd: Decimal | None = None
+    priority: int | None = None
+    resources: dict[str, JsonValue] | None = None
 
 
 class ApprovalRecord(BaseModel, frozen=True):
@@ -322,5 +342,27 @@ class MasterAgent(Protocol):
     async def propose_plan(self, project_id: ProjectId) -> PlanView: ...
 
     async def plan_view(self, project_id: ProjectId) -> PlanView: ...
+
+    async def edit_task(
+        self, project_id: ProjectId, task_id: TaskId, edit: TaskEdit
+    ) -> PlanView: ...
+
+    async def remove_task(self, project_id: ProjectId, task_id: TaskId) -> PlanView: ...
+
+    async def reject_specialist(
+        self, project_id: ProjectId, task_id: TaskId, agent_version_id: uuid.UUID
+    ) -> PlanView: ...
+
+    async def decide_plan(
+        self,
+        project_id: ProjectId,
+        plan_id: PlanId,
+        decision: PlanDecision,
+        decision_note: str | None = None,
+    ) -> ApprovalRecord | None: ...
+
+    async def approval_record(self, project_id: ProjectId) -> ApprovalRecord | None: ...
+
+    async def tick(self, project_id: ProjectId) -> TickResult: ...
 
     async def project_view(self, project_id: ProjectId) -> ProjectView: ...

@@ -15,8 +15,18 @@ from typing import Final, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agentos.core.clock import utc_now
 from agentos.core.ids import new_id
 from agentos.infrastructure.events.model import Event
+from agentos.pillars.master_agent.approval import (
+    apply_task_edit,
+    draft_from_plan_view,
+    estimated_cost,
+    gaps_from_entries,
+    roster_entry_view,
+    roster_view_from_proposal,
+    task_view_from_draft,
+)
 from agentos.pillars.master_agent.discovery import (
     DISCOVERY_OUTPUT_SCHEMA,
     DISCOVERY_SYSTEM_PROMPT,
@@ -26,12 +36,17 @@ from agentos.pillars.master_agent.discovery import (
 )
 from agentos.pillars.master_agent.interface import (
     AnswerRejectedError,
+    ApprovalBlockedError,
+    ApprovalRecord,
     DiscoveryAnswer,
     DiscoveryFailedError,
     DiscoveryStateError,
+    PlanDecision,
     PlanDraft,
+    PlanEditError,
     PlanningFailedError,
     PlanNotFoundError,
+    PlanRosterView,
     PlanStateError,
     PlanView,
     ProjectId,
@@ -40,6 +55,9 @@ from agentos.pillars.master_agent.interface import (
     ProjectStatus,
     ProjectView,
     RepositoryNotReadyError,
+    TaskEdit,
+    TaskNotFoundError,
+    TickResult,
 )
 from agentos.pillars.master_agent.planning import (
     MAX_PLAN_ATTEMPTS,
@@ -59,7 +77,14 @@ from agentos.pillars.master_agent.store import (
     ProjectRecord,
     ProjectStore,
 )
-from agentos.pillars.repo_manager.interface import RepoInspection
+from agentos.pillars.multi_agent_manager.interface import (
+    AgentInstanceRef,
+    ApprovedTaskRoster,
+    TaskRequirement,
+    TaskRosterEntry,
+    TaskRosterProposal,
+)
+from agentos.pillars.repo_manager.interface import RepoInspection, RepositoryRef
 from agentos.pillars.session_manager.interface import SessionHandle, SessionResult, SessionSpec
 
 ACTOR: Final = "master_agent"
@@ -71,6 +96,9 @@ PLAN_VALIDATION_FAILED: Final = "master.plan.validation_failed"
 TASK_STATE_CHANGED: Final = "master.task.state_changed"
 TASK_DISPATCHED: Final = "master.task.dispatched"
 PROJECT_ESCALATED: Final = "master.project.escalated"
+TASK_EDITED: Final = "master.plan.task_edited"
+TASK_REMOVED: Final = "master.plan.task_removed"
+SPECIALIST_REJECTED: Final = "master.plan.specialist_rejected"
 _DISCOVERY_ATTEMPTS: Final = 2
 _SLUG_MAX: Final = 40
 
@@ -96,6 +124,22 @@ class _EventTransactionPort(Protocol):
 
 class _EventBusPort(Protocol):
     def transaction(self) -> AbstractAsyncContextManager[_EventTransactionPort]: ...
+
+
+class _RosterManager(Protocol):
+    async def propose_task_roster(
+        self, plan: tuple[TaskRequirement, ...]
+    ) -> TaskRosterProposal: ...
+
+    async def recruit_task_roster(
+        self, project_id: uuid.UUID, roster: ApprovedTaskRoster
+    ) -> list[AgentInstanceRef]: ...
+
+
+class _RepoPreparer(Protocol):
+    async def prepare(
+        self, project_id: uuid.UUID, repo_path: Path, base_branch: str, slug: str
+    ) -> RepositoryRef: ...
 
 
 def make_slug(name: str, project_id: uuid.UUID) -> str:
@@ -139,6 +183,8 @@ class MasterAgentService:
         planning_max_turns: int = 4,
         planning_timeout_s: float = 120.0,
         plan_max_attempts: int = MAX_PLAN_ATTEMPTS,
+        roster_manager: _RosterManager | None = None,
+        repo_preparer: _RepoPreparer | None = None,
     ) -> None:
         self.repo = repo
         self.sessions = sessions
@@ -153,6 +199,8 @@ class MasterAgentService:
         self.planning_max_turns = planning_max_turns
         self.planning_timeout_s = planning_timeout_s
         self.plan_max_attempts = plan_max_attempts
+        self.roster_manager = roster_manager
+        self.repo_preparer = repo_preparer
 
     async def start_project(self, req: ProjectRequest) -> ProjectId:
         """Create the Project, check its repository, then ask the clarifying questions.
@@ -287,6 +335,366 @@ class MasterAgentService:
             raise PlanNotFoundError(f"Project {project_id} has no Plan.")
         return plan
 
+    async def edit_task(
+        self, project_id: ProjectId, task_id: uuid.UUID, edit: TaskEdit
+    ) -> PlanView:
+        view = await self._view(project_id)
+        if view.status != "awaiting_plan_approval":
+            raise PlanStateError(
+                f"Project {project_id} is in {view.status}; Tasks can be edited only "
+                "before Plan approval."
+            )
+        async with self.bus.transaction() as tx:
+            status = await self._locked_status(tx, project_id)
+            if status != "awaiting_plan_approval":
+                raise PlanStateError(f"Project {project_id} changed to {status}.")
+            plan = await self.store.plan(project_id, tx.session, for_update=True)
+            if plan is None or plan.status != "proposed":
+                raise PlanStateError(f"Project {project_id} has no proposed Plan to edit.")
+            draft = draft_from_plan_view(plan)
+            new_draft, changed = apply_task_edit(plan, draft, task_id, edit)
+            validation = validate_plan(new_draft, view.budget_usd)
+            if validation.errors:
+                raise PlanEditError("; ".join(validation.errors))
+            existing = next((task for task in plan.tasks if task.task_id == task_id), None)
+            if existing is None:
+                raise TaskNotFoundError(f"No Task {task_id} in the proposed Plan.")
+            new_task_draft = next(task for task in new_draft.tasks if task.key == existing.key)
+            updated_task = task_view_from_draft(new_task_draft, existing)
+            rejected = plan.roster.rejected_by_task if plan.roster is not None else {}
+            previous_version = plan.roster.roster_version if plan.roster is not None else 0
+            task_ids = {task.key: task.task_id for task in plan.tasks}
+            roster = await self._propose_roster(new_draft, task_ids, previous_version + 1, rejected)
+            await self.store.save_task(updated_task, tx.session)
+            await self.store.save_plan_snapshot(
+                plan.plan_id,
+                new_draft.summary.strip(),
+                new_draft,
+                estimated_cost(new_draft),
+                validation.flagged_capabilities,
+                tx.session,
+            )
+            if roster is not None:
+                await self.store.save_plan_roster(
+                    plan.plan_id, roster.model_dump(mode="json"), tx.session
+                )
+            await tx.record(
+                Event(
+                    type=TASK_EDITED,
+                    actor=ACTOR,
+                    project_id=project_id,
+                    task_id=task_id,
+                    payload={
+                        "plan_id": str(plan.plan_id),
+                        "task_id": str(task_id),
+                        "fields": list(changed),
+                        "roster_version": roster.roster_version if roster is not None else None,
+                    },
+                )
+            )
+        return await self.plan_view(project_id)
+
+    async def remove_task(self, project_id: ProjectId, task_id: uuid.UUID) -> PlanView:
+        view = await self._view(project_id)
+        if view.status != "awaiting_plan_approval":
+            raise PlanStateError(
+                f"Project {project_id} is in {view.status}; Tasks can be removed only "
+                "before Plan approval."
+            )
+        async with self.bus.transaction() as tx:
+            status = await self._locked_status(tx, project_id)
+            if status != "awaiting_plan_approval":
+                raise PlanStateError(f"Project {project_id} changed to {status}.")
+            plan = await self.store.plan(project_id, tx.session, for_update=True)
+            if plan is None or plan.status != "proposed":
+                raise PlanStateError(f"Project {project_id} has no proposed Plan to edit.")
+            existing = next((task for task in plan.tasks if task.task_id == task_id), None)
+            if existing is None:
+                raise TaskNotFoundError(f"No Task {task_id} in the proposed Plan.")
+            dependents = [
+                task.key
+                for task in plan.tasks
+                if task.task_id != task_id and existing.key in task.depends_on
+            ]
+            if dependents:
+                raise PlanEditError(
+                    f"Task {existing.key} is depended on by {', '.join(dependents)}; "
+                    "edit those Tasks first."
+                )
+            remaining = tuple(task for task in plan.tasks if task.task_id != task_id)
+            if not remaining:
+                raise PlanEditError("a Plan must keep at least one Task")
+            draft = draft_from_plan_view(plan)
+            new_draft = draft.model_copy(
+                update={"tasks": tuple(task for task in draft.tasks if task.key != existing.key)}
+            )
+            validation = validate_plan(new_draft, view.budget_usd)
+            if validation.errors:
+                raise PlanEditError("; ".join(validation.errors))
+            rejected = dict(plan.roster.rejected_by_task) if plan.roster is not None else {}
+            rejected.pop(str(task_id), None)
+            previous_version = plan.roster.roster_version if plan.roster is not None else 0
+            task_ids = {task.key: task.task_id for task in remaining}
+            roster = await self._propose_roster(new_draft, task_ids, previous_version + 1, rejected)
+            await self.store.delete_task(task_id, tx.session)
+            await self.store.save_plan_snapshot(
+                plan.plan_id,
+                new_draft.summary.strip(),
+                new_draft,
+                estimated_cost(new_draft),
+                validation.flagged_capabilities,
+                tx.session,
+            )
+            if roster is not None:
+                await self.store.save_plan_roster(
+                    plan.plan_id, roster.model_dump(mode="json"), tx.session
+                )
+            await tx.record(
+                Event(
+                    type=TASK_REMOVED,
+                    actor=ACTOR,
+                    project_id=project_id,
+                    task_id=task_id,
+                    payload={
+                        "plan_id": str(plan.plan_id),
+                        "task_id": str(task_id),
+                        "key": existing.key,
+                        "roster_version": roster.roster_version if roster is not None else None,
+                    },
+                )
+            )
+        return await self.plan_view(project_id)
+
+    async def reject_specialist(
+        self, project_id: ProjectId, task_id: uuid.UUID, agent_version_id: uuid.UUID
+    ) -> PlanView:
+        view = await self._view(project_id)
+        if view.status != "awaiting_plan_approval":
+            raise PlanStateError(
+                f"Project {project_id} is in {view.status}; Specialists can be rejected only "
+                "before Plan approval."
+            )
+        if self.roster_manager is None:
+            raise PlanStateError("no MultiAgent Manager is connected for recruitment")
+        async with self.bus.transaction() as tx:
+            status = await self._locked_status(tx, project_id)
+            if status != "awaiting_plan_approval":
+                raise PlanStateError(f"Project {project_id} changed to {status}.")
+            plan = await self.store.plan(project_id, tx.session, for_update=True)
+            if plan is None or plan.status != "proposed":
+                raise PlanStateError(f"Project {project_id} has no proposed Plan to edit.")
+            task = next((task for task in plan.tasks if task.task_id == task_id), None)
+            if task is None:
+                raise TaskNotFoundError(f"No Task {task_id} in the proposed Plan.")
+            roster = plan.roster
+            if roster is None:
+                raise PlanEditError("the proposed Plan has no Workforce roster yet")
+            current = next((entry for entry in roster.entries if entry.task_id == task_id), None)
+            if current is None or current.agent_version_id != agent_version_id:
+                raise PlanEditError("that Specialist is not assigned to the Task")
+            rejected_map = {key: tuple(value) for key, value in roster.rejected_by_task.items()}
+            excluded = tuple(dict.fromkeys((*rejected_map.get(str(task_id), ()), agent_version_id)))
+            rejected_map[str(task_id)] = excluded
+            proposal = await self.roster_manager.propose_task_roster(
+                (
+                    TaskRequirement(
+                        task_id=task_id,
+                        required_capabilities=task.required_capabilities,
+                        role=task.role,
+                        excluded_agent_version_ids=excluded,
+                    ),
+                )
+            )
+            replacement = proposal.entries[0]
+            new_entries = tuple(
+                roster_entry_view(replacement) if entry.task_id == task_id else entry
+                for entry in roster.entries
+            )
+            new_roster = PlanRosterView(
+                roster_version=roster.roster_version + 1,
+                entries=new_entries,
+                gaps=gaps_from_entries(new_entries),
+                rejected_by_task=rejected_map,
+            )
+            await self.store.save_plan_roster(
+                plan.plan_id, new_roster.model_dump(mode="json"), tx.session
+            )
+            await tx.record(
+                Event(
+                    type=SPECIALIST_REJECTED,
+                    actor=ACTOR,
+                    project_id=project_id,
+                    task_id=task_id,
+                    payload={
+                        "plan_id": str(plan.plan_id),
+                        "task_id": str(task_id),
+                        "rejected_agent_version_id": str(agent_version_id),
+                        "replacement_agent_version_id": (
+                            str(replacement.agent_version_id)
+                            if replacement.agent_version_id is not None
+                            else None
+                        ),
+                        "uncovered_capabilities": list(replacement.uncovered_capabilities),
+                        "gaps": list(new_roster.gaps),
+                        "roster_version": new_roster.roster_version,
+                    },
+                )
+            )
+        return await self.plan_view(project_id)
+
+    async def decide_plan(
+        self,
+        project_id: ProjectId,
+        plan_id: uuid.UUID,
+        decision: PlanDecision,
+        decision_note: str | None = None,
+    ) -> ApprovalRecord | None:
+        if decision not in {"approve", "reject"}:
+            raise PlanEditError("decision must be approve or reject")
+        view = await self._view(project_id)
+        if view.status != "awaiting_plan_approval":
+            raise PlanStateError(
+                f"Project {project_id} is in {view.status}, not awaiting Plan approval."
+            )
+        plan = await self.store.plan_by_id(plan_id)
+        if plan is None or plan.project_id != project_id:
+            raise PlanNotFoundError(f"Project {project_id} has no Plan {plan_id}.")
+        if plan.status != "proposed":
+            raise PlanStateError(f"Plan {plan_id} is {plan.status}, not proposed.")
+        if plan.plan_id != (await self.plan_view(project_id)).plan_id:
+            raise PlanStateError(f"Plan {plan_id} is not the current proposed Plan.")
+        roster = plan.roster
+        if decision == "approve":
+            if self.roster_manager is not None and roster is None:
+                raise PlanStateError("the proposed Plan has no Workforce roster")
+            gaps = () if roster is None else roster.gaps
+            if gaps:
+                raise ApprovalBlockedError(gaps)
+            decided_at = utc_now()
+            target_status: ProjectStatus = "executing"
+            reason = "plan, workforce and budget approved"
+        else:
+            decided_at = utc_now()
+            target_status = "planning"
+            reason = "plan rejected by user"
+        async with self.bus.transaction() as tx:
+            status = await self._locked_status(tx, project_id)
+            if status != "awaiting_plan_approval":
+                raise PlanStateError(f"Project {project_id} changed to {status}.")
+            current = await self.store.plan(project_id, tx.session, for_update=True)
+            if current is None or current.plan_id != plan_id or current.status != "proposed":
+                raise PlanStateError(f"Plan {plan_id} changed while deciding.")
+            await self.store.decide_plan(
+                plan_id,
+                "approved" if decision == "approve" else "rejected",
+                decision_note,
+                decided_at,
+                tx.session,
+            )
+            await tx.record(
+                Event(
+                    type=PLAN_DECIDED,
+                    actor=ACTOR,
+                    project_id=project_id,
+                    payload={
+                        "plan_id": str(plan_id),
+                        "version": plan.version,
+                        "decision": "approved" if decision == "approve" else "rejected",
+                        "roster_version": roster.roster_version if roster is not None else None,
+                    },
+                )
+            )
+            await self._apply_transition(
+                tx,
+                project_id,
+                "awaiting_plan_approval",
+                target_status,
+                reason,
+            )
+        if decision == "reject":
+            return None
+        if self.roster_manager is not None and roster is not None:
+            approved_roster = ApprovedTaskRoster(
+                entries=tuple(
+                    TaskRosterEntry(
+                        task_id=entry.task_id,
+                        agent_version_id=entry.agent_version_id,
+                        role=entry.role,
+                        capabilities=entry.capabilities,
+                        uncovered_capabilities=entry.uncovered_capabilities,
+                        permissions=entry.permissions,
+                    )
+                    for entry in roster.entries
+                ),
+                project_max_concurrency=view.max_concurrency or 3,
+            )
+            await self.roster_manager.recruit_task_roster(project_id, approved_roster)
+        if self.repo_preparer is not None:
+            await self.repo_preparer.prepare(
+                project_id, Path(view.repo_path), view.base_branch, view.slug
+            )
+        return await self.approval_record(project_id)
+
+    async def approval_record(self, project_id: ProjectId) -> ApprovalRecord | None:
+        plan = await self.store.plan(project_id)
+        if plan is None or plan.status != "approved":
+            return None
+        roster = plan.roster or PlanRosterView()
+        if plan.decided_at is None:
+            raise PlanStateError(f"Approved Plan {plan.plan_id} has no decision time.")
+        view = await self._view(project_id)
+        return ApprovalRecord(
+            project_id=project_id,
+            plan_id=plan.plan_id,
+            plan_version=plan.version,
+            roster_version=roster.roster_version,
+            budget_usd=view.budget_usd,
+            budget_estimate_usd=plan.budget_estimate_usd,
+            approved_at=plan.decided_at,
+            roster=roster,
+            decision_note=plan.decision_note,
+        )
+
+    async def tick(self, project_id: ProjectId) -> TickResult:
+        view = await self._view(project_id)
+        if view.status != "executing":
+            return TickResult(
+                project_id=project_id,
+                project_status=view.status,
+                reason="project is not executing",
+            )
+        return TickResult(
+            project_id=project_id,
+            project_status=view.status,
+            reason="execution is not available until #66",
+        )
+
+    async def _propose_roster(
+        self,
+        draft: PlanDraft,
+        task_ids: dict[str, uuid.UUID],
+        roster_version: int,
+        rejected_by_task: dict[str, tuple[uuid.UUID, ...]],
+    ) -> PlanRosterView | None:
+        if self.roster_manager is None:
+            return None
+        requirements = tuple(
+            TaskRequirement(
+                task_id=task_ids[task.key.strip()],
+                required_capabilities=task_capabilities(task),
+                role=task.role.strip(),
+                excluded_agent_version_ids=rejected_by_task.get(
+                    str(task_ids[task.key.strip()]), ()
+                ),
+            )
+            for task in draft.tasks
+        )
+        proposal = await self.roster_manager.propose_task_roster(requirements)
+        roster = roster_view_from_proposal(
+            proposal, roster_version=roster_version, rejected_by_task=rejected_by_task
+        )
+        return roster
+
     async def _record_planning_failure(
         self,
         project_id: uuid.UUID,
@@ -317,6 +725,7 @@ class MasterAgentService:
     ) -> PlanView:
         plan_id = new_id()
         task_ids = {task.key.strip(): new_id() for task in plan_draft.tasks}
+        roster = await self._propose_roster(plan_draft, task_ids, 1, {})
         milestones = tuple(
             NewMilestone(
                 milestone_id=new_id(),
@@ -369,6 +778,10 @@ class MasterAgentService:
                 tasks=tasks,
             )
             await self.store.save_plan(new_plan, tx.session)
+            if roster is not None:
+                await self.store.save_plan_roster(
+                    plan_id, roster.model_dump(mode="json"), tx.session
+                )
             await tx.record(
                 Event(
                     type=PLAN_PROPOSED,

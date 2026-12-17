@@ -316,6 +316,9 @@ class AgentVersionRow(Base):
     instructions: Mapped[str] = mapped_column(Text, nullable=False)
     definition: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
     permissions: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    capabilities: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
     content_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
     source: Mapped[str] = mapped_column(Text, nullable=False)
     package_installation_id: Mapped[uuid.UUID | None] = mapped_column(

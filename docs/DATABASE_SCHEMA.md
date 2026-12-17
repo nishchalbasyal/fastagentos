@@ -217,6 +217,7 @@ Class **S**. **Immutable**: a trigger rejects any UPDATE that changes a column o
 | `instructions` | text | no | the system prompt body |
 | `definition` | jsonb | no | the normalised `agent.yaml` (model preference, tools, workflows, default resources) |
 | `permissions` | jsonb | no | the normalised `permissions.yaml` |
+| `capabilities` | text[] | no | `'{}'`; v1alpha2 Capability tags, or `[role]` for v1alpha1 (revision `0010` backfilled existing rows from their Agent's role) |
 | `content_sha256` | char(64) | no | hash of the canonical definition, instructions and skills |
 | `source` | text | no | CHECK in `builtin, improvement, package, manual` |
 | `package_installation_id` | uuid | yes | FK → package_installations ON DELETE SET NULL |

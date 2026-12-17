@@ -14,18 +14,24 @@ from agentos.pillars.multi_agent_manager.interface import (
     AgentDefinition,
     AgentInstanceRef,
     ApprovedRoster,
+    ApprovedTaskRoster,
     Assignment,
     RecruitmentRequest,
     ResourceRequest,
     RoleRequirement,
+    RosterCandidate,
     RosterProposal,
     RosterVersion,
     TaskAssignmentContext,
     TaskContextProvider,
+    TaskRequirement,
+    TaskRosterEntry,
+    TaskRosterProposal,
     VersionSource,
     WorkerSpec,
     WorkerSpecSource,
 )
+from agentos.pillars.multi_agent_manager.recruitment import rank_candidates, select_roster_entry
 from agentos.services.packages.interface import (
     PackageConflictError,
     PackageInstallationError,
@@ -44,11 +50,21 @@ class _AgentRepository(Protocol):
 
     async def active_versions(self, roles: tuple[str, ...]) -> list[RosterVersion]: ...
 
+    async def roster_candidates(self) -> list[RosterCandidate]: ...
+
     async def recruit(
         self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]
     ) -> list[AgentInstanceRef]: ...
 
+    async def recruit_versions(
+        self, project_id: UUID, requests: tuple[tuple[UUID, int], ...]
+    ) -> list[AgentInstanceRef]: ...
+
     async def assignment_resources(self, role: str) -> tuple[UUID, dict[str, JsonValue]] | None: ...
+
+    async def version_resources(
+        self, agent_version_id: UUID
+    ) -> tuple[UUID, dict[str, JsonValue]] | None: ...
 
     async def assign(
         self,
@@ -101,6 +117,18 @@ class MultiAgentManager:
         gaps = tuple(role for role in roles if role not in selected)
         return RosterProposal(versions_by_role=versions, gaps=gaps)
 
+    async def propose_task_roster(self, plan: tuple[TaskRequirement, ...]) -> TaskRosterProposal:
+        candidates = await self._repository.roster_candidates()
+        entries: list[TaskRosterEntry] = []
+        gaps: list[str] = []
+        for requirement in plan:
+            entry = select_roster_entry(requirement, candidates)
+            entries.append(entry)
+            for capability in entry.uncovered_capabilities:
+                if capability not in gaps:
+                    gaps.append(capability)
+        return TaskRosterProposal(entries=tuple(entries), gaps=tuple(gaps))
+
     async def recruit(self, project_id: UUID, roster: ApprovedRoster) -> list[AgentInstanceRef]:
         concurrency_limit = roster.project_max_concurrency or 3
         requests = tuple(
@@ -114,15 +142,57 @@ class MultiAgentManager:
         )
         return await self._repository.recruit(project_id, requests)
 
+    async def recruit_task_roster(
+        self, project_id: UUID, roster: ApprovedTaskRoster
+    ) -> list[AgentInstanceRef]:
+        if any(entry.agent_version_id is None for entry in roster.entries):
+            raise ValueError("cannot recruit a Workforce while a Task has a roster gap")
+        concurrency_limit = roster.project_max_concurrency or 3
+        task_counts: dict[UUID, int] = {}
+        for entry in roster.entries:
+            if entry.agent_version_id is not None:
+                task_counts[entry.agent_version_id] = task_counts.get(entry.agent_version_id, 0) + 1
+        requests = tuple(
+            (version_id, min(count, concurrency_limit)) for version_id, count in task_counts.items()
+        )
+        return await self._repository.recruit_versions(project_id, requests)
+
     async def assign(self, task_id: UUID) -> Assignment:
         context = await self._get_task_context(task_id)
-        version_resources = await self._repository.assignment_resources(context.role)
-        if version_resources is None:
-            return Assignment(
-                task_id=task_id,
-                decision="reject",
-                reason="no enabled active Specialist is registered for the Task role",
+        if context.approved_agent_version_id is not None:
+            version_resources = await self._repository.version_resources(
+                context.approved_agent_version_id
             )
+            if version_resources is None:
+                return Assignment(
+                    task_id=task_id,
+                    decision="reject",
+                    reason="the approved Specialist is no longer enabled and active",
+                )
+        elif context.required_capabilities:
+            candidates = await self._repository.roster_candidates()
+            ranked = rank_candidates(context.required_capabilities, candidates)
+            if not ranked:
+                return Assignment(
+                    task_id=task_id,
+                    decision="reject",
+                    reason="no enabled active Specialist covers the Task capabilities",
+                )
+            version_resources = await self._repository.version_resources(ranked[0].agent_version_id)
+            if version_resources is None:
+                return Assignment(
+                    task_id=task_id,
+                    decision="reject",
+                    reason="the matching Specialist is no longer enabled and active",
+                )
+        else:
+            version_resources = await self._repository.assignment_resources(context.role)
+            if version_resources is None:
+                return Assignment(
+                    task_id=task_id,
+                    decision="reject",
+                    reason="no enabled active Specialist is registered for the Task role",
+                )
         agent_version_id, agent_resources = version_resources
         request = build_resource_request(context, agent_resources)
         return await self._repository.assign(
@@ -173,15 +243,23 @@ class MultiAgentManager:
             raise PackageInstallationError("registered Agent resource defaults are invalid")
         if not isinstance(workflow_config, dict):
             raise PackageInstallationError("registered Agent workflow is invalid")
-        workflow_name = workflow_config.get("default")
-        if not isinstance(workflow_name, str):
-            raise PackageInstallationError("registered Agent has no default workflow")
-        workflow = package.workflows.get(workflow_name)
-        if workflow is None:
-            raise PackageInstallationError("registered Agent default workflow is unavailable")
-        steps = workflow.get("steps")
-        if not isinstance(steps, list):
-            raise PackageInstallationError("registered Agent workflow steps are invalid")
+        default_workflow = workflow_config.get("default")
+        if default_workflow is not None and not isinstance(default_workflow, str):
+            raise PackageInstallationError("registered Agent workflow is invalid")
+        workflow_name: str | None = None
+        if context.suggested_workflow in package.workflows:
+            workflow_name = context.suggested_workflow
+        elif isinstance(default_workflow, str):
+            workflow_name = default_workflow
+        steps: list[JsonValue] = []
+        if workflow_name is not None:
+            workflow = package.workflows.get(workflow_name)
+            if workflow is None:
+                raise PackageInstallationError("registered Agent default workflow is unavailable")
+            raw_steps = workflow.get("steps")
+            if not isinstance(raw_steps, list):
+                raise PackageInstallationError("registered Agent workflow steps are invalid")
+            steps = raw_steps
 
         registered_skills = _skills_by_name(source.definition.skills)
         if len(set(skill_names)) != len(skill_names) or set(registered_skills) != set(skill_names):
@@ -205,18 +283,17 @@ class MultiAgentManager:
             workflow_lines.append(f"{index}. {step_id}: {instruction}")
 
         sections = [source.definition.instructions.rstrip(), *skill_sections]
-        sections.extend(
-            (
-                f"## Workflow: {workflow_name}\n" + "\n".join(workflow_lines),
-                "\n".join(
-                    (
-                        "## Task",
-                        f"Title: {context.title}",
-                        "Acceptance criteria:",
-                        *(f"- {criterion}" for criterion in context.acceptance_criteria),
-                        f"Write paths: {', '.join(context.write_paths)}",
-                    )
-                ),
+        if workflow_name is not None:
+            sections.append(f"## Workflow: {workflow_name}\n" + "\n".join(workflow_lines))
+        sections.append(
+            "\n".join(
+                (
+                    "## Task",
+                    f"Title: {context.title}",
+                    "Acceptance criteria:",
+                    *(f"- {criterion}" for criterion in context.acceptance_criteria),
+                    f"Write paths: {', '.join(context.write_paths)}",
+                )
             )
         )
         required_tools = _string_items(tools.get("required"), "required tools")
@@ -286,6 +363,11 @@ class MultiAgentManager:
         if package.installation_source is None:
             raise PackageInstallationError("installed package source is unavailable")
         version_source = "builtin" if package.installation_source == "builtin" else "package"
+        raw_capabilities = package.manifest.get("capabilities")
+        if isinstance(raw_capabilities, list) and raw_capabilities:
+            capabilities = tuple(str(item) for item in raw_capabilities)
+        else:
+            capabilities = (role,)
         definition = AgentDefinition(
             slug=slug,
             display_name=display_name,
@@ -296,6 +378,7 @@ class MultiAgentManager:
             permissions=package.permissions,
             description=description,
             skills=package.skills,
+            capabilities=capabilities,
         )
         source = VersionSource(
             source=version_source,

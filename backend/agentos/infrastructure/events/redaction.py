@@ -48,6 +48,11 @@ _SECRET_SUFFIXES: Final = (
 )
 # Anthropic keys start with this; a string holding it anywhere is redacted whole.
 _SECRET_VALUE_MARKER: Final = "sk-ant-"
+# OpenAI API keys use `sk-` with optional account/project labels. Keep Anthropic's
+# `sk-ant-` marker on its existing path.
+_OPENAI_SECRET_VALUE: Final = re.compile(
+    r"(?<![A-Za-z0-9_-])sk-(?!ant-)(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}"
+)
 # A lower-case letter or digit followed by an upper-case one is a camelCase word boundary.
 _CAMEL_BOUNDARY: Final = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SEPARATORS: Final = re.compile(r"[^a-z0-9]+")
@@ -95,7 +100,7 @@ def _redact_value(value: JsonValue) -> JsonValue:
     if isinstance(value, list):
         return [_redact_value(item) for item in value]
     if isinstance(value, str):
-        if _SECRET_VALUE_MARKER in value:
+        if _SECRET_VALUE_MARKER in value or _OPENAI_SECRET_VALUE.search(value):
             return REDACTED
         value = _URL_USER_INFO.sub(f"://{REDACTED}@", value)
         value = _redact_assignments(value)

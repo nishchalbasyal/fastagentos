@@ -101,6 +101,39 @@ def test_redacts_sdk_secret_marker_anywhere_in_string() -> None:
     }
 
 
+def test_redacts_openai_key_formats_and_preserves_anthropic_matching() -> None:
+    keys: list[JsonValue] = [
+        "key=sk-" + "A" * 48,
+        '"sk-proj-' + "B" * 48 + '"',
+        "Bearer sk-svcacct-" + "C" * 40,
+        "sk-" + "A" * 48,
+        "sk-proj-" + "B" * 48,
+        "sk-svcacct-" + "C" * 48,
+        "sk-admin-" + "D" * 48,
+    ]
+    anthropic_key = "sk-ant-api03-" + "E" * 40
+    payload: dict[str, JsonValue] = {
+        "openai": keys,
+        "anthropic": anthropic_key,
+    }
+    assert redact(payload) == {
+        "openai": ["[REDACTED]"] * len(keys),
+        "anthropic": "[REDACTED]",
+    }
+
+
+def test_does_not_redact_short_openai_like_text_or_ordinary_words() -> None:
+    values = [
+        "agentos/remove/task-dda2c606cea0",
+        "risk-free plan",
+        "desk-top",
+        "fix the task-runner",
+        "sk-short",
+    ]
+    payload: dict[str, JsonValue] = {f"value_{i}": value for i, value in enumerate(values)}
+    assert redact(payload) == payload
+
+
 def test_redacts_secrets_assigned_inside_prose() -> None:
     p: dict[str, JsonValue] = {
         "log": "login failed: password=hunter2 for alice",

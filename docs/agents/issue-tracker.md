@@ -22,7 +22,8 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 ## Who closes issues (this repository)
 
-- Builders (Codex, Copilot and Claude subagents) never create, edit, comment on or close GitHub issues. They report in their task report.
+- **17–19 December 2026:** Claude is away, and the reviewing worker closes issues under the rules in [BLUEPRINT.md](BLUEPRINT.md#pushing-merging-and-closing).
+- Builders (Codex, Copilot, OpenCode and Claude subagents) never create, edit, comment on or close GitHub issues. They report in their task report.
 - Claude, acting as controller, closes an issue only after verifying the implementation, the tests and a review, and closes it with a comment saying what was verified.
 - Issues #30–#32 (merging each Pillar into `main`) close only after the owner approves.
 - Closing an issue unblocks the issues it blocks.

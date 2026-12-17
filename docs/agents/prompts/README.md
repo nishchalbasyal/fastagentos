@@ -4,11 +4,18 @@ How to send one: open the file, copy all of it, and paste it into the worker nam
 
 Claude (as controller) writes every new prompt here, in `codex/` or `copilot/` (or at this level when either worker may take it), and updates this table.
 
+**17–19 December 2026:** no new prompts are written here. Workers take their tasks from [BLUEPRINT.md](../BLUEPRINT.md).
+
 ## Current
 
 | Prompt | Worker / where it works | Issues | State |
 |---|---|---|---|
-| `m2.5-feedback-agent-implement.md` | Codex or Copilot (owner chooses), `agentos-m2.5` | #33–#42 | **Ready to send.** Plan approved and committed (41a3e82). |
+| `copilot/copilot-60-fix-round-1.md` | Copilot, `agentos-m251-04` | #60 | Done in e323bd9; accepted. #60 closed, PR #100. |
+| `copilot/copilot-59-resume.md` | Copilot, `agentos-m251-03` | #59 | Done in 21f49c5 (with one more fix round sent in chat); accepted. #59 closed, PR #99. |
+| `copilot/copilot-60-openai-key-redaction.md` | Copilot, `agentos-m251-04` | #60 | Done; see fix round 1. |
+| `copilot/copilot-59-package-format-v1alpha2.md` | Copilot, `agentos-m251-03` | #59 | Done; see the resume prompt. |
+| `codex/codex-61-docker-endpoint-discovery.md` | Codex, `agentos-cpp-05` | #61 | Done in 1eebd1f (with one fix round sent in chat); accepted. #61 closed, PR #101. Windows hand check outstanding (owner). |
+| `m2.5-feedback-agent-implement.md` | `agentos-m2.5` | #33–#42 | Done; merged in PR #44. |
 | `codex/codex-6-fix-round-2.md` | Codex, `agentos-m2.2-lifecycle` | #6 | Done in 2eca27f; accepted. |
 | `codex/codex-5-6-fix-round-1.md` | Codex, `agentos-m2.2-lifecycle` | #5, #6 | Done in d8d5794; accepted. #5 and #6 closed. |
 | `copilot/copilot-4-8-fix-round-1.md` | Copilot, `agentos-m2.2-adapter` | #4, #8 | Done in 514df6f, 5eaf5f1; accepted. Real call and probe passed; #4, #8 closed. |

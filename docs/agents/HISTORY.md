@@ -114,3 +114,11 @@
 - Issues #33–#42 (Tasks 1–10) and #43 (merge into `main`) created. Approval committed (41a3e82).
 - Branch `m2.5-feedback-agent` and worktree `../agentos-m2.5` created at 41a3e82. Contract row M2.5: `agentos-test-m25`/55444, `agentos-verify-m25`/55454.
 - Prompt ready: `docs/agents/prompts/m2.5-feedback-agent-implement.md`.
+
+## 2026-12-17: #59, #60, #61 accepted; workers cover for Claude until 20 December
+
+- #59 = 21f49c5 (658 passed), #60 = e323bd9 (650 passed), #61 = 1eebd1f (659 passed), each with 1 skipped. Pushed; PRs #99, #100, #101 open. Issues closed at the owner's request before the merges.
+- #61: the Windows hand check is still outstanding (owner).
+- #62 = 22f1d4b: full check 774 passed, 2 skipped. Not independently reviewed, not pushed.
+- Known gap: packages without a default workflow install but cannot run a Task (`worker_spec`); assigned to #64.
+- OpenCode joins as a worker. `BLUEPRINT.md` holds the plan for 17–19 December; the reviewing worker closes issues in that time.

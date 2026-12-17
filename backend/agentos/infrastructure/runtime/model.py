@@ -4,10 +4,53 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, field_validator
 
 type RuntimeStatus = Literal["completed", "failed", "budget_exhausted", "max_turns"]
 """How a model run ended. `budget_exhausted` is "Cost limit reached" in product text."""
+
+type RuntimeFeature = Literal[
+    "structured_output",
+    "built_in_tools",
+    "mcp",
+    "per_tool_permissions",
+    "hard_budget",
+    "resume",
+]
+"""A static capability an Agent runtime may support (ADR 0014)."""
+
+type RuntimeEnvironment = Literal["host", "container"]
+"""Where an Agent runtime may run a Session (ADR 0014)."""
+
+
+class RuntimeCapabilities(BaseModel, frozen=True):
+    """What an Agent runtime can enforce, published statically (ADR 0014).
+
+    Unsupported means refused, never silently degraded: the Session Manager checks these
+    before it calls `run`.
+    """
+
+    providers: frozenset[str] = Field(min_length=1)
+    structured_output: bool
+    built_in_tools: bool
+    mcp: bool
+    per_tool_permissions: bool
+    hard_budget: bool
+    resume: bool
+    environments: frozenset[RuntimeEnvironment] = Field(min_length=1)
+
+    @field_validator("providers")
+    @classmethod
+    def _validate_providers(cls, providers: frozenset[str]) -> frozenset[str]:
+        if any(not provider or provider != provider.strip() for provider in providers):
+            raise ValueError("provider names must be non-blank and have no surrounding whitespace")
+        return providers
+
+    def supports(self, feature: RuntimeFeature) -> bool:
+        return bool(getattr(self, feature))
+
+    def runs_in(self, environment: RuntimeEnvironment) -> bool:
+        return environment in self.environments
 
 
 class RuntimeRequest(BaseModel, frozen=True):

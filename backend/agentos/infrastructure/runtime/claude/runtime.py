@@ -8,6 +8,7 @@ from typing import Any
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, ResultError, query
 
 from agentos.infrastructure.runtime.model import (
+    RuntimeCapabilities,
     RuntimeEvent,
     RuntimeRequest,
     RuntimeResult,
@@ -21,6 +22,18 @@ class ClaudeRuntime:
 
     provider_id = "anthropic"
     runtime_id = "claude-agent-sdk"
+    # Host Sessions run tool-less with MCP off, enforce max_budget_usd, and refuse
+    # resume until M2.10.
+    capabilities = RuntimeCapabilities(
+        providers=frozenset({"anthropic"}),
+        structured_output=True,
+        built_in_tools=False,
+        mcp=False,
+        per_tool_permissions=False,
+        hard_budget=True,
+        resume=False,
+        environments=frozenset({"host"}),
+    )
 
     def __init__(self, root: Path) -> None:
         self._sessions_root = root.resolve() / "sessions"

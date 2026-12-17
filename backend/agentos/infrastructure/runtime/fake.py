@@ -4,7 +4,12 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
-from agentos.infrastructure.runtime.model import RuntimeEvent, RuntimeRequest, RuntimeResult
+from agentos.infrastructure.runtime.model import (
+    RuntimeCapabilities,
+    RuntimeEvent,
+    RuntimeRequest,
+    RuntimeResult,
+)
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,8 @@ class FakeRuntime:
     `requests` records every request; `hanging` is set once a run reaches `Hang()`, so a test
     can interrupt it at a known point; `cancelled` turns true once a consumer stops a run.
     Its provider and runtime ids are `fake` unless a test names the runtime it stands in for.
+    Its capabilities support every feature in both host and container Sessions unless a test
+    passes `capabilities` to narrow them.
     """
 
     def __init__(
@@ -39,6 +46,7 @@ class FakeRuntime:
         *,
         provider_id: str = "fake",
         runtime_id: str = "fake",
+        capabilities: RuntimeCapabilities | None = None,
     ) -> None:
         steps = tuple(script)
         if not steps or not isinstance(steps[-1], _FINAL_STEPS):
@@ -48,6 +56,16 @@ class FakeRuntime:
         self._script = steps
         self.provider_id = provider_id
         self.runtime_id = runtime_id
+        self.capabilities = capabilities or RuntimeCapabilities(
+            providers=frozenset({provider_id}),
+            structured_output=True,
+            built_in_tools=True,
+            mcp=True,
+            per_tool_permissions=True,
+            hard_budget=True,
+            resume=True,
+            environments=frozenset({"host", "container"}),
+        )
         self.requests: list[RuntimeRequest] = []
         self.hanging = asyncio.Event()
         self.cancelled = False

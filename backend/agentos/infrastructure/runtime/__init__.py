@@ -2,7 +2,10 @@
 
 from agentos.infrastructure.runtime.fake import FakeRuntime, Hang, Raise, ScriptStep
 from agentos.infrastructure.runtime.model import (
+    RuntimeCapabilities,
+    RuntimeEnvironment,
     RuntimeEvent,
+    RuntimeFeature,
     RuntimeRequest,
     RuntimeResult,
     RuntimeStatus,
@@ -16,7 +19,10 @@ __all__ = [
     "FakeRuntime",
     "Hang",
     "Raise",
+    "RuntimeCapabilities",
+    "RuntimeEnvironment",
     "RuntimeEvent",
+    "RuntimeFeature",
     "RuntimeRequest",
     "RuntimeResult",
     "RuntimeStatus",

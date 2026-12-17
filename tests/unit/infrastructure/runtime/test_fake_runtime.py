@@ -11,6 +11,7 @@ from agentos.infrastructure.runtime import (
     FakeRuntime,
     Hang,
     Raise,
+    RuntimeCapabilities,
     RuntimeEvent,
     RuntimeRequest,
     RuntimeResult,
@@ -209,3 +210,50 @@ async def test_fake_runtime_refuses_a_request_for_another_runtime_or_provider(
         await _collect(runtime, request)
 
     assert runtime.requests == []
+
+
+def test_fake_runtime_declares_every_capability_by_default() -> None:
+    runtime = FakeRuntime([RuntimeResult(status="completed")])
+
+    capabilities = runtime.capabilities
+    assert capabilities.providers == frozenset({"fake"})
+    assert capabilities.environments == frozenset({"host", "container"})
+    assert capabilities.supports("structured_output")
+    assert capabilities.supports("built_in_tools")
+    assert capabilities.supports("mcp")
+    assert capabilities.supports("per_tool_permissions")
+    assert capabilities.supports("hard_budget")
+    assert capabilities.supports("resume")
+    assert capabilities.runs_in("host")
+    assert capabilities.runs_in("container")
+
+
+def test_fake_runtime_can_declare_limited_capabilities() -> None:
+    capabilities = RuntimeCapabilities(
+        providers=frozenset({"fake"}),
+        structured_output=True,
+        built_in_tools=False,
+        mcp=False,
+        per_tool_permissions=False,
+        hard_budget=True,
+        resume=False,
+        environments=frozenset({"host"}),
+    )
+    runtime = FakeRuntime([RuntimeResult(status="completed")], capabilities=capabilities)
+
+    assert runtime.capabilities is capabilities
+    assert runtime.capabilities.supports("structured_output")
+    assert not runtime.capabilities.supports("resume")
+    assert not runtime.capabilities.supports("built_in_tools")
+    assert runtime.capabilities.runs_in("host")
+    assert not runtime.capabilities.runs_in("container")
+
+
+def test_fake_runtime_default_providers_follow_its_provider_id() -> None:
+    runtime = FakeRuntime(
+        [RuntimeResult(status="completed")],
+        provider_id="anthropic",
+        runtime_id="claude-agent-sdk",
+    )
+
+    assert runtime.capabilities.providers == frozenset({"anthropic"})

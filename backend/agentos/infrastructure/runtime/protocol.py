@@ -3,7 +3,11 @@
 from collections.abc import AsyncIterator
 from typing import Protocol
 
-from agentos.infrastructure.runtime.model import RuntimeEvent, RuntimeRequest
+from agentos.infrastructure.runtime.model import (
+    RuntimeCapabilities,
+    RuntimeEvent,
+    RuntimeRequest,
+)
 
 
 class AgentRuntime(Protocol):
@@ -11,6 +15,7 @@ class AgentRuntime(Protocol):
 
     To interrupt a run, cancel the task that consumes the stream. `provider_id` and
     `runtime_id` name the Model provider it reaches and the Agent runtime it is (ADR 0014).
+    `capabilities` declares the features and environments it can enforce (ADR 0014).
     """
 
     @property
@@ -18,5 +23,8 @@ class AgentRuntime(Protocol):
 
     @property
     def runtime_id(self) -> str: ...
+
+    @property
+    def capabilities(self) -> RuntimeCapabilities: ...
 
     def run(self, request: RuntimeRequest) -> AsyncIterator[RuntimeEvent]: ...

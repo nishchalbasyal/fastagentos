@@ -57,7 +57,7 @@ Deliberately **not** in the manifest:
 
 | Field | Type | Required | Rules |
 |---|---|---|---|
-| `apiVersion`, `kind` | string | yes | `agentos/package/v1alpha1`, `AgentDefinition` |
+| `apiVersion`, `kind` | string | yes | `agentos/package/v1alpha1` or `agentos/package/v1alpha2`, `AgentDefinition`; v1alpha1 packages require v1alpha1 documents, while v1alpha2 packages accept either |
 | `role`, `display_name` | string | yes | `role` equals the manifest's |
 | `instructions` | path | yes | the main system prompt file |
 | `model.tier` | string | yes | `fast`, `default` or `deep`. Local settings map tiers to concrete model ids, so packages never hard-code model names. |
@@ -73,6 +73,8 @@ This is the upper bound of what the agent may be granted. The effective grant is
 
 | Field | Type | Meaning |
 |---|---|---|
+| `apiVersion` | string | `agentos/package/v1alpha1` or `agentos/package/v1alpha2`; v1alpha1 packages require v1alpha1 documents, while v1alpha2 packages accept either |
+| `kind` | string | `PermissionDeclaration` |
 | `filesystem.read` / `write` / `delete` | list | symbolic scopes: `workspace`, `task_write_paths`. Never absolute paths. |
 | `shell.exec` | bool | may have a shell (`Bash`) |
 | `shell.denied_commands` | list[string] | command patterns always denied (become scoped deny rules such as `Bash(git *)`) |
@@ -95,7 +97,7 @@ Each skill lives in `skills/<name>/SKILL.md` and uses the Agent Skills format: Y
 
 ## 8. Workflows
 
-A workflow is `workflows/<name>.yaml` with `apiVersion`, `kind: Workflow`, `name` and `description`, plus an ordered list of `steps`. In v1alpha2, optional `applies_to` lists the capabilities or task kinds the workflow fits. Each step has these fields:
+A workflow is `workflows/<name>.yaml` with `apiVersion`, `kind: Workflow`, `name` and `description`, plus an ordered list of `steps`. v1alpha1 packages require v1alpha1 workflows and do not support `applies_to`; v1alpha2 packages accept either workflow version, and v1alpha2 workflows may use `applies_to` to list the capabilities or task kinds they fit. Each step has these fields:
 - `id`: required;
 - `instruction`: required;
 - `report_progress`: bool. When true, the agent calls `report_progress` after the step, which supports checkpoint and resume;
@@ -103,7 +105,7 @@ A workflow is `workflows/<name>.yaml` with `apiVersion`, `kind: Workflow`, `name
 
 ## 9. Evaluation benchmarks
 
-A benchmark is `evaluations/<bench>/benchmark.yaml` (`kind: EvaluationBenchmark`) plus an optional `fixture/` directory, which is the starting repository. Its fields:
+A benchmark is `evaluations/<bench>/benchmark.yaml` (`kind: EvaluationBenchmark`) plus an optional `fixture/` directory, which is the starting repository. Its `apiVersion` may be `agentos/package/v1alpha1` or `agentos/package/v1alpha2`; v1alpha1 packages require v1alpha1 documents, while v1alpha2 packages accept either. Its fields:
 - `task`: `title`, `description`, `acceptance_criteria[]`, `write_paths[]`;
 - `checks[]`: each `{name, command, egress?}`. They run in a Feedback check container; `egress` must be within the package's `optional_egress`;
 - `review`: whether the Feedback Agent also judges the criteria;
@@ -196,10 +198,10 @@ Changes from v1alpha1:
 
 | Field | v1alpha1 | v1alpha2 |
 |---|---|---|
-| `capabilities` | absent; normalized to `[role]` | required list of **Capability** tags from the AgentOS vocabulary. An unknown tag is accepted with a warning. |
+| `capabilities` | absent; normalized to `[role]` | required, non-empty list of unique, non-blank **Capability** tags from the AgentOS vocabulary. An unknown tag is accepted with a warning. |
 | `compatibility.runtime` | required `claude-agent-sdk`; normalized to `[runtime]` | required list of **Agent runtimes** ([ADR 0014](decisions/0014-model-providers-and-agent-runtimes.md)) |
 | agent `workflows.default` | required | optional |
-| workflow `applies_to` | absent | optional list of capabilities or task kinds the workflow fits |
+| workflow `applies_to` | forbidden | optional list of capabilities or task kinds the workflow fits |
 | `role` | the sole legacy capability | a human-readable label and grouping key; matching uses capabilities |
 
 Capabilities (what a Specialist can do) never grant tool permissions (what a Session may do). Those stay in `permissions.yaml`.

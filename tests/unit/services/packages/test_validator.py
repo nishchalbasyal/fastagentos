@@ -469,3 +469,107 @@ def test_v1alpha1_requires_default_workflow(tmp_path: Path) -> None:
         match=re.escape("agent.yaml: a default workflow is required for v1alpha1"),
     ):
         package_api.validate_package(package, agentos_version="0.1.0")
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "reason"),
+    [
+        ("[]", "capabilities must not be empty"),
+        ('["frontend", " "]', "capability tags must not be blank"),
+        (
+            "[frontend, react, frontend]",
+            "duplicate capability tags: frontend",
+        ),
+    ],
+)
+def test_v1alpha2_invalid_capability_lists_are_rejected(
+    tmp_path: Path, capabilities: str, reason: str
+) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    _make_v1alpha2(package, capabilities=capabilities)
+
+    with pytest.raises(package_api.PackageValidationError, match=re.escape(reason)):
+        package_api.validate_package(package, agentos_version="0.1.0")
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "agent.yaml",
+        "permissions.yaml",
+        "evaluations/button-component/benchmark.yaml",
+    ],
+)
+def test_v1alpha2_package_accepts_v1alpha2_documents(tmp_path: Path, relative_path: str) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    _make_v1alpha2(package)
+    document_path = package / relative_path
+    document_path.write_text(
+        document_path.read_text(encoding="utf-8").replace(
+            "apiVersion: agentos/package/v1alpha1\n",
+            "apiVersion: agentos/package/v1alpha2\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(package)
+
+    package_api.validate_package(package, agentos_version="0.1.0")
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "kind"),
+    [
+        ("agent.yaml", "AgentDefinition"),
+        ("permissions.yaml", "PermissionDeclaration"),
+        ("workflows/implement-ui-task.yaml", "Workflow"),
+        ("evaluations/button-component/benchmark.yaml", "EvaluationBenchmark"),
+    ],
+)
+def test_v1alpha1_package_rejects_v1alpha2_documents_with_reason(
+    tmp_path: Path, relative_path: str, kind: str
+) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    document_path = package / relative_path
+    document_path.write_text(
+        document_path.read_text(encoding="utf-8").replace(
+            "apiVersion: agentos/package/v1alpha1\n",
+            "apiVersion: agentos/package/v1alpha2\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(package)
+
+    with pytest.raises(
+        package_api.PackageValidationError,
+        match=re.escape(f"{relative_path}: {kind} v1alpha2 is not supported in v1alpha1 package"),
+    ):
+        package_api.validate_package(package, agentos_version="0.1.0")
+
+
+def test_v1alpha1_package_rejects_workflow_applies_to_with_reason(tmp_path: Path) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    workflow_path = package / "workflows/implement-ui-task.yaml"
+    workflow_path.write_text(
+        workflow_path.read_text(encoding="utf-8").replace(
+            "description: Default sequence for implementing a user-interface task.\n",
+            "description: Default sequence for implementing a user-interface task.\n"
+            "applies_to: [frontend]\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(package)
+
+    with pytest.raises(
+        package_api.PackageValidationError,
+        match=re.escape(
+            "workflows/implement-ui-task.yaml: applies_to is not supported in v1alpha1"
+        ),
+    ):
+        package_api.validate_package(package, agentos_version="0.1.0")

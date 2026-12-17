@@ -1,4 +1,4 @@
-apiVersion: agentos/package/v1alpha1
+apiVersion: agentos/package/v1alpha2
 kind: PermissionDeclaration
 filesystem:
   read: [workspace]

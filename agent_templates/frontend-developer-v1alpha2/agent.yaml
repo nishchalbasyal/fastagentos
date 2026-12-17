@@ -1,4 +1,4 @@
-apiVersion: agentos/package/v1alpha1
+apiVersion: agentos/package/v1alpha2
 kind: AgentDefinition
 role: frontend-developer
 display_name: Frontend Developer

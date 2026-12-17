@@ -127,4 +127,5 @@
 
 - Owner decision: work is assigned by issue number, and no issue belongs to a worker. `BLUEPRINT.md` is now permanent: a tour of the codebase, then how to build, take over and review any issue. `AGENTS.md` sends every new agent there first.
 - The 17–19 December plan table, with its fixed workers, is removed. Blockers on GitHub give the order; the task notes moved to `prompts/issues/<number>.md`.
-- Unchanged: the owner pushes and merges, and reviewers close issues until 19 December.
+- `BLUEPRINT.md` also lists every task (M2.2 … BETA) with its issues, and `scripts/tasks.py` shows their live status. The owner can assign a whole task; its worker keeps the status, works on one branch, and finishes the issues after the merge.
+- The merge closes issues (`Closes #n`), which replaces "the reviewer closes". Unchanged: an independent review first, and the owner pushes and merges.

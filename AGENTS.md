@@ -1,9 +1,10 @@
 # Instructions for coding agents
 
-For the coding agents that build this repo: Claude, Codex and GitHub Copilot. ("Agent" in `GLOSSARY.md` is a product term; here it means you.)
+For the coding agents that build this repo: Claude, Codex, GitHub Copilot and OpenCode. ("Agent" in `GLOSSARY.md` is a product term; here it means you.)
 
 ## Before you start
-- Your task prompt is in `docs/agents/prompts/<codex|copilot>/`; `docs/agents/prompts/README.md` says which prompt is current. If your branch does not have the file yet, read it with `git show main:<path>`.
+- **17–19 December 2026: take your task from `docs/agents/BLUEPRINT.md`.** Claude is away; that page says what each worker does next, how to review, and who closes issues, and it wins over the rules below where they differ.
+- Otherwise your task prompt is in `docs/agents/prompts/<codex|copilot|opencode>/`; `docs/agents/prompts/README.md` says which prompt is current. If your branch does not have the file yet, read it with `git show main:<path>`.
 - Binding rules for the parallel M2.2–M2.4 work: `docs/agents/contract.md`.
 - Product text uses the words in `GLOSSARY.md` ("Specialist", "Session", "Pillar").
 - GitHub issues: `docs/agents/issue-tracker.md`. Builders read issues; Claude, as controller, comments on and closes them.

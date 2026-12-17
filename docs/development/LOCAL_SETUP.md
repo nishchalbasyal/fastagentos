@@ -38,10 +38,13 @@ Run these from the **repository root**: the backend reads `.env` from the curren
 uv sync                        # install the locked dependencies into .venv
 uv run alembic upgrade head    # create the tables (uv run alembic downgrade base removes them)
 uv run agentos serve           # API on 127.0.0.1:58780 (AGENTOS_API_PORT or --port)
-curl -s http://127.0.0.1:58780/api/health    # {"status":"ok","database":"ok"}
+uv run agentos doctor          # check Docker Desktop readiness
+curl -s http://127.0.0.1:58780/api/health    # includes database and Docker readiness
 ```
 
 `agentos serve` binds to `127.0.0.1` only and has no host option. If the database is down it still starts, and `/api/health` answers 503. Empty `AGENTOS_DATABASE_URL` and `AGENTOS_HOME` values in `.env` mean "not set": the database URL is built from the `POSTGRES_*` values and the home is `~/.agentos`.
+
+`agentos doctor` reports `ready`, `not installed`, `not running`, `starting`, or `Windows-containers mode`, along with the active Docker endpoint and a one-line fix. It exits 0 only when Docker Desktop is ready for Linux containers; unsupported engines and Windows-containers mode exit non-zero. `/api/health` includes the same report under `docker` and answers 503 when either PostgreSQL or Docker is not ready.
 
 ## Checks
 

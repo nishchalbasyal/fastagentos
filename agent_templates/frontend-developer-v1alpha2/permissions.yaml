@@ -1,0 +1,19 @@
+apiVersion: agentos/package/v1alpha2
+kind: PermissionDeclaration
+filesystem:
+  read: [workspace]
+  write: [task_write_paths]
+  delete: [task_write_paths]
+shell:
+  exec: true
+  denied_commands: ["git *", "ssh *", "scp *", "curl *", "wget *", "docker *", "sudo *"]
+network:
+  egress: []
+  optional_egress:
+    - domain: registry.npmjs.org
+      reason: Install JavaScript dependencies already declared in package.json
+devices: []
+docker: false
+host_commands: false
+secrets: []
+approval_required: [dependency.add]

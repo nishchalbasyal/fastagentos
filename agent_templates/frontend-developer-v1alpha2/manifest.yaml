@@ -1,0 +1,29 @@
+# AgentOS v1alpha2 package example. See docs/AGENT_PACKAGE_SPEC.md.
+apiVersion: agentos/package/v1alpha2
+kind: AgentPackage
+id: agentos/frontend-developer-v1alpha2
+name: Frontend Developer (v1alpha2)
+version: 0.1.0
+role: frontend-developer
+capabilities: [frontend, react, typescript, accessibility]
+description: >-
+  Builds and changes web user interfaces with React, TypeScript and Tailwind CSS.
+  Works only inside the files its task grants, verifies its work with the
+  project's type checker, linter and tests, and reports progress as it goes.
+keywords: [frontend, react, typescript, tailwind, ui, accessibility]
+license: Apache-2.0
+contributors:
+  - name: AgentOS project
+    role: author
+compatibility:
+  agentos: ">=0.1.0 <0.2.0"
+  runtimes: [claude-agent-sdk]
+  runtime_version: ">=0.2.193"
+  container_platforms: [linux/arm64, linux/amd64]
+contents:
+  agent: agent.yaml
+  permissions: permissions.yaml
+  instructions: [instructions/system.md]
+  workflows: [implement-ui-task]
+  changelog: CHANGELOG.md
+  license_file: LICENSE

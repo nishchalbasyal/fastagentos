@@ -40,6 +40,28 @@ def _refresh_checksums(package: Path) -> None:
     (package / "CHECKSUMS").write_text("".join(entries), encoding="utf-8")
 
 
+def _make_v1alpha2(package: Path, capabilities: str) -> None:
+    manifest_path = package / "manifest.yaml"
+    manifest = manifest_path.read_text(encoding="utf-8")
+    manifest = manifest.replace(
+        "apiVersion: agentos/package/v1alpha1\n",
+        "apiVersion: agentos/package/v1alpha2\n",
+        1,
+    )
+    manifest = manifest.replace(
+        "role: frontend-developer\n",
+        f"role: frontend-developer\ncapabilities: {capabilities}\n",
+        1,
+    )
+    manifest = manifest.replace(
+        "  runtime: claude-agent-sdk\n",
+        "  runtimes: [claude-agent-sdk]\n",
+        1,
+    )
+    manifest_path.write_text(manifest, encoding="utf-8")
+    _refresh_checksums(package)
+
+
 class _Approval:
     def __init__(self, approved: bool) -> None:
         self.approved = approved
@@ -54,6 +76,7 @@ class _Recorder:
     def __init__(self) -> None:
         self.rows: dict[tuple[str, str], tuple[str, UUID]] = {}
         self.events: list[dict[str, str]] = []
+        self.packages: list[Any] = []
 
     async def record_installation(
         self,
@@ -62,6 +85,7 @@ class _Recorder:
         source_ref: str | None,
         installed_path: Path,
     ) -> UUID:
+        self.packages.append(package)
         package_id = package.manifest["id"]
         version = package.manifest["version"]
         key = (package_id, version)
@@ -146,6 +170,67 @@ async def test_approved_install_is_read_only_and_idempotent_and_rejects_conflict
     with pytest.raises(_installer_api().PackageConflictError):
         await installer.install(source, source="file", source_ref="selected-folder")
     assert len(recorder.events) == 1
+
+
+@pytest.mark.asyncio
+async def test_v1alpha1_package_installs_with_converted_manifest(tmp_path: Path) -> None:
+    source = _copy_reference_package(tmp_path / "source")
+    recorder = _Recorder()
+    installer = _installer(tmp_path / "packages", _Approval(approved=True), recorder)
+
+    with pytest.warns(UserWarning, match="unknown package capabilities: frontend-developer"):
+        installed = await installer.install(
+            source,
+            source="file",
+            source_ref="selected-folder",
+        )
+
+    assert installed.installed_path.is_dir()
+    assert recorder.packages[0].manifest["capabilities"] == ["frontend-developer"]
+    assert recorder.packages[0].manifest["compatibility"]["runtimes"] == ["claude-agent-sdk"]
+
+
+@pytest.mark.asyncio
+async def test_v1alpha2_reference_package_installs(tmp_path: Path) -> None:
+    source = _REPO_ROOT / "agent_templates" / "frontend-developer-v1alpha2"
+    recorder = _Recorder()
+    installer = _installer(tmp_path / "packages", _Approval(approved=True), recorder)
+
+    installed = await installer.install(
+        source,
+        source="file",
+        source_ref="selected-folder",
+    )
+
+    assert installed.installed_path.is_dir()
+    assert recorder.packages[0].manifest["apiVersion"] == "agentos/package/v1alpha2"
+    assert recorder.packages[0].manifest["capabilities"] == [
+        "frontend",
+        "react",
+        "typescript",
+        "accessibility",
+    ]
+    assert recorder.packages[0].manifest["compatibility"]["runtimes"] == ["claude-agent-sdk"]
+
+
+@pytest.mark.asyncio
+async def test_v1alpha2_package_with_unknown_capability_installs_with_warning(
+    tmp_path: Path,
+) -> None:
+    source = _copy_reference_package(tmp_path / "source")
+    _make_v1alpha2(source, "[frontend, custom-capability]")
+    recorder = _Recorder()
+    installer = _installer(tmp_path / "packages", _Approval(approved=True), recorder)
+
+    with pytest.warns(UserWarning, match="unknown package capabilities: custom-capability"):
+        installed = await installer.install(
+            source,
+            source="file",
+            source_ref="selected-folder",
+        )
+
+    assert installed.installed_path.is_dir()
+    assert recorder.packages[0].manifest["capabilities"] == ["frontend", "custom-capability"]
 
 
 @pytest.mark.asyncio

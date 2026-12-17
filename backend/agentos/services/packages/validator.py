@@ -4,6 +4,8 @@ import hashlib
 import os
 import re
 import stat
+import warnings
+from collections import Counter
 from collections.abc import Hashable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -15,6 +17,7 @@ from pydantic import ValidationError as PydanticValidationError
 from yaml.nodes import MappingNode
 
 from agentos.core.secret_patterns import SECRET_PATTERNS
+from agentos.services.packages.capabilities import CAPABILITIES
 from agentos.services.packages.interface import (
     PackageValidationError,
     UnsupportedPackageFormat,
@@ -58,7 +61,8 @@ class _Contributor(_StrictModel):
 
 class _Compatibility(_StrictModel):
     agentos: str = Field(min_length=1)
-    runtime: Literal["claude-agent-sdk"]
+    runtime: Literal["claude-agent-sdk"] | None = None
+    runtimes: list[Literal["claude-agent-sdk"]] | None = None
     runtime_version: str | None = None
     container_platforms: list[str] = Field(default_factory=list)
 
@@ -75,12 +79,13 @@ class _PackageContents(_StrictModel):
 
 
 class _Manifest(_StrictModel):
-    apiVersion: Literal["agentos/package/v1alpha1"]
+    apiVersion: Literal["agentos/package/v1alpha1", "agentos/package/v1alpha2"]
     kind: Literal["AgentPackage"]
     id: str = Field(min_length=1, max_length=129)
     name: str = Field(min_length=1, max_length=80)
     version: str
     role: str = Field(min_length=1)
+    capabilities: list[str] | None = None
     description: str = Field(max_length=1000)
     keywords: list[str] = Field(default_factory=list, max_length=20)
     license: str = Field(min_length=1)
@@ -116,7 +121,7 @@ class _AgentWorkflows(_StrictModel):
 
 
 class _Agent(_StrictModel):
-    apiVersion: Literal["agentos/package/v1alpha1"]
+    apiVersion: Literal["agentos/package/v1alpha1", "agentos/package/v1alpha2"]
     kind: Literal["AgentDefinition"]
     role: str = Field(min_length=1)
     display_name: str = Field(min_length=1, max_length=80)
@@ -176,7 +181,7 @@ class _SecretDeclaration(_StrictModel):
 
 
 class _Permissions(_StrictModel):
-    apiVersion: Literal["agentos/package/v1alpha1"]
+    apiVersion: Literal["agentos/package/v1alpha1", "agentos/package/v1alpha2"]
     kind: Literal["PermissionDeclaration"]
     filesystem: _FilesystemPermissions
     shell: _ShellPermissions
@@ -196,10 +201,11 @@ class _WorkflowStep(_StrictModel):
 
 
 class _Workflow(_StrictModel):
-    apiVersion: Literal["agentos/package/v1alpha1"]
+    apiVersion: Literal["agentos/package/v1alpha1", "agentos/package/v1alpha2"]
     kind: Literal["Workflow"]
     name: str
     description: str
+    applies_to: list[str] = Field(default_factory=list)
     steps: list[_WorkflowStep]
 
 
@@ -217,7 +223,7 @@ class _BenchmarkCheck(_StrictModel):
 
 
 class _Benchmark(_StrictModel):
-    apiVersion: Literal["agentos/package/v1alpha1"]
+    apiVersion: Literal["agentos/package/v1alpha1", "agentos/package/v1alpha2"]
     kind: Literal["EvaluationBenchmark"]
     name: str
     description: str
@@ -496,6 +502,21 @@ def _manifest_without_contributors(content: bytes) -> bytes:
     return b"".join(remaining)
 
 
+def _reject_v1alpha2_document_in_v1alpha1_package(
+    package_api_version: str,
+    document_api_version: str,
+    relative_path: str,
+    kind: str,
+) -> None:
+    if (
+        package_api_version == "agentos/package/v1alpha1"
+        and document_api_version == "agentos/package/v1alpha2"
+    ):
+        raise PackageValidationError(
+            f"{relative_path}: {kind} v1alpha2 is not supported in v1alpha1 package"
+        )
+
+
 def _check_forbidden_content(inventory: dict[str, bytes]) -> None:
     for relative_path, content in inventory.items():
         filename = PurePosixPath(relative_path).name
@@ -519,6 +540,49 @@ def _validate_package_documents(
     dict[str, _Benchmark],
 ]:
     manifest = _load_yaml(inventory["manifest.yaml"], "manifest.yaml", _Manifest)
+    compatibility = manifest.compatibility
+    if manifest.apiVersion == "agentos/package/v1alpha1":
+        if "capabilities" in manifest.model_fields_set:
+            raise PackageValidationError("manifest.yaml: capabilities is not supported in v1alpha1")
+        if "runtimes" in compatibility.model_fields_set:
+            raise PackageValidationError(
+                "manifest.yaml: compatibility.runtimes is not supported in v1alpha1"
+            )
+        if compatibility.runtime is None:
+            raise PackageValidationError(
+                "manifest.yaml: compatibility.runtime is required for v1alpha1"
+            )
+        manifest.capabilities = [manifest.role]
+        compatibility.runtimes = [compatibility.runtime]
+    else:
+        if manifest.capabilities is None:
+            raise PackageValidationError("manifest.yaml: capabilities is required for v1alpha2")
+        if not manifest.capabilities:
+            raise PackageValidationError("manifest.yaml: capabilities must not be empty")
+        if any(not capability.strip() for capability in manifest.capabilities):
+            raise PackageValidationError("manifest.yaml: capability tags must not be blank")
+        duplicates = sorted(
+            capability for capability, count in Counter(manifest.capabilities).items() if count > 1
+        )
+        if duplicates:
+            raise PackageValidationError(
+                f"manifest.yaml: duplicate capability tags: {', '.join(duplicates)}"
+            )
+        if "runtime" in compatibility.model_fields_set:
+            raise PackageValidationError(
+                "manifest.yaml: compatibility.runtime is not supported in v1alpha2"
+            )
+        if not compatibility.runtimes:
+            raise PackageValidationError(
+                "manifest.yaml: compatibility.runtimes is required for v1alpha2"
+            )
+    unknown = sorted(set(manifest.capabilities) - CAPABILITIES)
+    if unknown:
+        warnings.warn(
+            f"unknown package capabilities: {', '.join(unknown)}",
+            UserWarning,
+            stacklevel=2,
+        )
     if _parse_semver(manifest.version) is None:
         raise PackageValidationError("manifest.yaml: invalid package version syntax")
     if not _agentos_range_matches(manifest.compatibility.agentos, agentos_version):
@@ -537,8 +601,22 @@ def _validate_package_documents(
     permissions = _load_yaml(
         _get_package_file(inventory, permissions_path), permissions_path, _Permissions
     )
+    _reject_v1alpha2_document_in_v1alpha1_package(
+        manifest.apiVersion,
+        agent.apiVersion,
+        agent_path,
+        "AgentDefinition",
+    )
+    _reject_v1alpha2_document_in_v1alpha1_package(
+        manifest.apiVersion,
+        permissions.apiVersion,
+        permissions_path,
+        "PermissionDeclaration",
+    )
     if agent.role != manifest.role:
         raise PackageValidationError(f"{agent_path}: role does not match manifest")
+    if manifest.apiVersion == "agentos/package/v1alpha1" and agent.workflows.default is None:
+        raise PackageValidationError(f"{agent_path}: a default workflow is required for v1alpha1")
     for tool in (*agent.tools.required, *agent.tools.optional):
         permission_scope = _TOOL_PERMISSION_SCOPES.get(tool)
         if permission_scope == "filesystem.read" and not permissions.filesystem.read:
@@ -580,6 +658,19 @@ def _validate_package_documents(
     for name in manifest.contents.workflows:
         workflow_path = f"workflows/{name}.yaml"
         workflow = _load_yaml(_get_package_file(inventory, workflow_path), workflow_path, _Workflow)
+        _reject_v1alpha2_document_in_v1alpha1_package(
+            manifest.apiVersion,
+            workflow.apiVersion,
+            workflow_path,
+            "Workflow",
+        )
+        if (
+            manifest.apiVersion == "agentos/package/v1alpha1"
+            and "applies_to" in workflow.model_fields_set
+        ):
+            raise PackageValidationError(
+                f"{workflow_path}: applies_to is not supported in v1alpha1"
+            )
         if workflow.name != name:
             raise PackageValidationError(f"{workflow_path}: workflow name does not match manifest")
         workflows[name] = workflow
@@ -589,6 +680,12 @@ def _validate_package_documents(
         benchmark_path = f"evaluations/{name}/benchmark.yaml"
         benchmark = _load_yaml(
             _get_package_file(inventory, benchmark_path), benchmark_path, _Benchmark
+        )
+        _reject_v1alpha2_document_in_v1alpha1_package(
+            manifest.apiVersion,
+            benchmark.apiVersion,
+            benchmark_path,
+            "EvaluationBenchmark",
         )
         if benchmark.name != name:
             raise PackageValidationError(
@@ -743,11 +840,13 @@ def validate_package(path: Path, agentos_version: str) -> ValidatedPackage:
     )
     _validate_declared_inventory(inventory, manifest)
     instructions_body, skills = _extract_agent_content(inventory, manifest, agent)
+    manifest_data = manifest.model_dump(mode="json")
+    manifest_data["compatibility"].pop("runtime", None)
     return ValidatedPackage(
         path=path,
         digest_sha256=hashlib.sha256(checksums).hexdigest(),
         files=tuple(relative_path for relative_path, _ in entries),
-        manifest=manifest.model_dump(mode="json"),
+        manifest=manifest_data,
         agent=agent.model_dump(mode="json"),
         permissions=permissions.model_dump(mode="json"),
         workflows={name: workflow.model_dump(mode="json") for name, workflow in workflows.items()},

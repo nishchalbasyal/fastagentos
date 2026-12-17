@@ -1,0 +1,30 @@
+# AgentOS starter Specialist package. See docs/AGENT_PACKAGE_SPEC.md.
+apiVersion: agentos/package/v1alpha2
+kind: AgentPackage
+id: agentos/technical-writer
+name: Technical Writer
+version: 0.1.0
+role: technical-writer
+capabilities: [documentation]
+description: >-
+  Writes and improves user and developer documentation that matches the code.
+  Works only inside the files its task grants, keeps the project's voice and
+  structure, and reports progress as it goes.
+keywords: [documentation, docs, writing, guides, reference]
+license: Apache-2.0
+contributors:
+  - name: AgentOS project
+    role: author
+compatibility:
+  agentos: ">=0.1.0 <0.2.0"
+  runtimes: [claude-agent-sdk]
+  runtime_version: ">=0.2.193"
+  container_platforms: [linux/arm64, linux/amd64]
+contents:
+  agent: agent.yaml
+  permissions: permissions.yaml
+  instructions: [instructions/system.md]
+  skills: [discovery, specification, documentation]
+  workflows: [document-task]
+  changelog: CHANGELOG.md
+  license_file: LICENSE

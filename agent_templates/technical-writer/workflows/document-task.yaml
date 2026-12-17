@@ -1,0 +1,20 @@
+apiVersion: agentos/package/v1alpha2
+kind: Workflow
+name: document-task
+description: Default sequence for writing or updating documentation.
+applies_to: [documentation]
+steps:
+  - id: understand
+    instruction: Read the Task, its acceptance criteria and the code or behaviour it documents.
+    report_progress: true
+  - id: outline
+    instruction: List the files you will change within the granted paths and the points each must cover.
+    report_progress: true
+  - id: write
+    instruction: Write the documentation in the project's existing voice, structure and terminology.
+    report_progress: true
+  - id: verify
+    instruction: Check every statement against the code and confirm all links and examples are correct.
+    report_progress: true
+  - id: summarise
+    instruction: Report what changed, how it was checked and anything left open.

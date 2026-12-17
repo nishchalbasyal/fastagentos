@@ -1,0 +1,30 @@
+# AgentOS starter Specialist package. See docs/AGENT_PACKAGE_SPEC.md.
+apiVersion: agentos/package/v1alpha2
+kind: AgentPackage
+id: agentos/code-reviewer
+name: Code Reviewer
+version: 0.1.0
+role: code-reviewer
+capabilities: [code-review, security, performance, architecture]
+description: >-
+  Reviews changes against their Task, acceptance criteria and the project's
+  conventions, reporting concrete findings by severity. Reads the repository
+  and runs checks without editing code.
+keywords: [review, code-review, security, performance, architecture]
+license: Apache-2.0
+contributors:
+  - name: AgentOS project
+    role: author
+compatibility:
+  agentos: ">=0.1.0 <0.2.0"
+  runtimes: [claude-agent-sdk]
+  runtime_version: ">=0.2.193"
+  container_platforms: [linux/arm64, linux/amd64]
+contents:
+  agent: agent.yaml
+  permissions: permissions.yaml
+  instructions: [instructions/system.md]
+  skills: [review, debugging]
+  workflows: [review-task]
+  changelog: CHANGELOG.md
+  license_file: LICENSE

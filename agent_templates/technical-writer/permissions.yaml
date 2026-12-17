@@ -1,0 +1,17 @@
+apiVersion: agentos/package/v1alpha2
+kind: PermissionDeclaration
+filesystem:
+  read: [workspace]
+  write: [task_write_paths]
+  delete: [task_write_paths]
+shell:
+  exec: false
+  denied_commands: []
+network:
+  egress: []
+  optional_egress: []
+devices: []
+docker: false
+host_commands: false
+secrets: []
+approval_required: []

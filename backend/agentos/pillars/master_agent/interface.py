@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 ProjectStatus = Literal[
     "draft",
@@ -21,7 +21,23 @@ ProjectStatus = Literal[
     "failed",
 ]
 QuestionState = Literal["open", "answered", "skipped"]
+PlanStatus = Literal["proposed", "approved", "rejected", "superseded"]
+PlanDecision = Literal["approve", "reject"]
+TaskStatus = Literal[
+    "pending",
+    "ready",
+    "running",
+    "in_review",
+    "needs_changes",
+    "awaiting_approval",
+    "blocked",
+    "done",
+    "failed",
+    "cancelled",
+]
 type ProjectId = uuid.UUID
+type PlanId = uuid.UUID
+type TaskId = uuid.UUID
 
 
 class IllegalTransitionError(Exception):
@@ -61,6 +77,44 @@ class DiscoveryStateError(Exception):
 
 class AnswerRejectedError(Exception):
     """An answer names a question this Project does not have, or arrives outside discovery."""
+
+
+class PlanningFailedError(Exception):
+    """Planning produced no valid Plan after its bounded retries; the Project stays `planning`."""
+
+    def __init__(self, project_id: uuid.UUID, reasons: tuple[str, ...]) -> None:
+        self.project_id = project_id
+        self.reasons = reasons
+        super().__init__(
+            f"Planning for Project {project_id} failed: {'; '.join(reasons) or 'no valid plan'}"
+        )
+
+
+class PlanStateError(Exception):
+    """Planning or plan approval cannot run now: the Project or Plan is in another state."""
+
+
+class PlanNotFoundError(Exception):
+    """No Plan has this id, or the Project has no Plan."""
+
+
+class TaskNotFoundError(Exception):
+    """No Task has this id in the current Plan."""
+
+
+class PlanEditError(Exception):
+    """A requested change to a proposed Plan is invalid."""
+
+
+class ApprovalBlockedError(Exception):
+    """The Plan cannot be approved while the proposed Workforce has gaps."""
+
+    def __init__(self, gaps: tuple[str, ...]) -> None:
+        self.gaps = gaps
+        super().__init__(
+            "The Plan cannot be approved while these capabilities have no Specialist: "
+            + ", ".join(gaps)
+        )
 
 
 class ProjectRequest(BaseModel, frozen=True):
@@ -120,11 +174,142 @@ class ProjectView(BaseModel, frozen=True):
     base_branch: str
     status: ProjectStatus
     budget_usd: Decimal
+    spent_usd: Decimal = Decimal(0)
+    max_concurrency: int | None = None
     questions: tuple[DiscoveryQuestionView, ...] = ()
 
 
+class MilestoneDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str = Field(min_length=1)
+    description: str | None = None
+
+
+class TaskDraft(BaseModel):
+    """One Task proposed by the model; code validates it before it is stored."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    key: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    description: str | None = None
+    role: str = Field(min_length=1)
+    required_capabilities: tuple[str, ...] = Field(min_length=1)
+    acceptance_criteria: tuple[str, ...] = Field(min_length=1)
+    depends_on: tuple[str, ...] = ()
+    write_paths: tuple[str, ...] = ()
+    suggested_workflow: str | None = None
+    reviewer_capability: str = Field(min_length=1)
+    estimated_cost_usd: Decimal = Field(ge=0)
+    priority: int = Field(default=50, ge=0, le=100)
+    resources: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class PlanDraft(BaseModel):
+    """A validated model proposal for a Project Plan."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    summary: str = Field(min_length=1)
+    milestones: tuple[MilestoneDraft, ...] = ()
+    tasks: tuple[TaskDraft, ...] = Field(min_length=1)
+
+
+class MilestoneView(BaseModel, frozen=True):
+    milestone_id: uuid.UUID
+    ordinal: int
+    title: str
+    description: str | None = None
+
+
+class TaskView(BaseModel, frozen=True):
+    task_id: uuid.UUID
+    key: str
+    title: str
+    description: str | None = None
+    role: str
+    required_capabilities: tuple[str, ...] = ()
+    acceptance_criteria: tuple[str, ...]
+    depends_on: tuple[str, ...] = ()
+    write_paths: tuple[str, ...] = ()
+    suggested_workflow: str | None = None
+    reviewer_capability: str | None = None
+    priority: int = 50
+    estimated_cost_usd: Decimal = Decimal(0)
+    resources: dict[str, JsonValue] = Field(default_factory=dict)
+    status: TaskStatus = "pending"
+    blocked_reason: str | None = None
+    review_cycles: int = 0
+    max_review_cycles: int = 3
+    conflict_count: int = 0
+    attempt: int = 0
+    agent_instance_id: uuid.UUID | None = None
+    workspace_id: uuid.UUID | None = None
+    session_id: uuid.UUID | None = None
+    ready_at: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+
+
+class PlanRosterEntryView(BaseModel, frozen=True):
+    task_id: uuid.UUID
+    agent_version_id: uuid.UUID | None = None
+    capabilities: tuple[str, ...] = ()
+    uncovered_capabilities: tuple[str, ...] = ()
+    permissions: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class PlanRosterView(BaseModel, frozen=True):
+    roster_version: int = 1
+    entries: tuple[PlanRosterEntryView, ...] = ()
+    gaps: tuple[str, ...] = ()
+    rejected_by_task: dict[str, tuple[uuid.UUID, ...]] = Field(default_factory=dict)
+
+
+class PlanView(BaseModel, frozen=True):
+    plan_id: uuid.UUID
+    project_id: uuid.UUID
+    version: int
+    status: PlanStatus
+    summary: str
+    milestones: tuple[MilestoneView, ...] = ()
+    tasks: tuple[TaskView, ...] = ()
+    budget_estimate_usd: Decimal
+    flagged_capabilities: tuple[str, ...] = ()
+    roster: PlanRosterView | None = None
+    created_by_session_id: uuid.UUID | None = None
+    decided_at: datetime | None = None
+    decision_note: str | None = None
+
+
+class ApprovalRecord(BaseModel, frozen=True):
+    """The exact Plan and Roster versions the user approved, with the Project budget."""
+
+    project_id: uuid.UUID
+    plan_id: uuid.UUID
+    plan_version: int
+    roster_version: int
+    budget_usd: Decimal
+    budget_estimate_usd: Decimal
+    approved_at: datetime
+    roster: PlanRosterView
+    decision_note: str | None = None
+
+
+class TickResult(BaseModel, frozen=True):
+    project_id: uuid.UUID
+    project_status: ProjectStatus
+    dispatched: tuple[uuid.UUID, ...] = ()
+    completed: tuple[uuid.UUID, ...] = ()
+    retried: tuple[uuid.UUID, ...] = ()
+    blocked: tuple[uuid.UUID, ...] = ()
+    escalated: bool = False
+    reason: str | None = None
+
+
 class MasterAgent(Protocol):
-    """The discovery part of the Master Agent (CORE_PILLARS.md §5); planning comes in #63."""
+    """The Master Agent (CORE_PILLARS.md §5)."""
 
     async def start_project(self, req: ProjectRequest) -> ProjectId: ...
 
@@ -133,5 +318,9 @@ class MasterAgent(Protocol):
     async def submit_answers(
         self, project_id: ProjectId, answers: list[DiscoveryAnswer]
     ) -> ProjectView: ...
+
+    async def propose_plan(self, project_id: ProjectId) -> PlanView: ...
+
+    async def plan_view(self, project_id: ProjectId) -> PlanView: ...
 
     async def project_view(self, project_id: ProjectId) -> ProjectView: ...

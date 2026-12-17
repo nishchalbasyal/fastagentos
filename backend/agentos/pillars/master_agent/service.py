@@ -29,6 +29,11 @@ from agentos.pillars.master_agent.interface import (
     DiscoveryAnswer,
     DiscoveryFailedError,
     DiscoveryStateError,
+    PlanDraft,
+    PlanningFailedError,
+    PlanNotFoundError,
+    PlanStateError,
+    PlanView,
     ProjectId,
     ProjectNotFoundError,
     ProjectRequest,
@@ -36,14 +41,36 @@ from agentos.pillars.master_agent.interface import (
     ProjectView,
     RepositoryNotReadyError,
 )
+from agentos.pillars.master_agent.planning import (
+    MAX_PLAN_ATTEMPTS,
+    PLANNING_OUTPUT_SCHEMA,
+    PLANNING_SYSTEM_PROMPT,
+    build_planning_prompt,
+    parse_plan,
+    task_capabilities,
+    validate_plan,
+)
 from agentos.pillars.master_agent.state_machine import check_transition
-from agentos.pillars.master_agent.store import NewQuestion, ProjectRecord, ProjectStore
+from agentos.pillars.master_agent.store import (
+    NewMilestone,
+    NewPlan,
+    NewQuestion,
+    NewTask,
+    ProjectRecord,
+    ProjectStore,
+)
 from agentos.pillars.repo_manager.interface import RepoInspection
 from agentos.pillars.session_manager.interface import SessionHandle, SessionResult, SessionSpec
 
 ACTOR: Final = "master_agent"
 STATE_CHANGED: Final = "master.project.state_changed"
 QUESTIONS_POSTED: Final = "master.discovery.questions_posted"
+PLAN_PROPOSED: Final = "master.plan.proposed"
+PLAN_DECIDED: Final = "master.plan.decided"
+PLAN_VALIDATION_FAILED: Final = "master.plan.validation_failed"
+TASK_STATE_CHANGED: Final = "master.task.state_changed"
+TASK_DISPATCHED: Final = "master.task.dispatched"
+PROJECT_ESCALATED: Final = "master.project.escalated"
 _DISCOVERY_ATTEMPTS: Final = 2
 _SLUG_MAX: Final = 40
 
@@ -107,6 +134,11 @@ class MasterAgentService:
         discovery_budget_usd: Decimal,
         discovery_max_turns: int,
         discovery_timeout_s: float,
+        planning_model: str | None = None,
+        planning_budget_usd: Decimal = Decimal("0.50"),
+        planning_max_turns: int = 4,
+        planning_timeout_s: float = 120.0,
+        plan_max_attempts: int = MAX_PLAN_ATTEMPTS,
     ) -> None:
         self.repo = repo
         self.sessions = sessions
@@ -116,6 +148,11 @@ class MasterAgentService:
         self.discovery_budget_usd = discovery_budget_usd
         self.discovery_max_turns = discovery_max_turns
         self.discovery_timeout_s = discovery_timeout_s
+        self.planning_model = planning_model or discovery_model
+        self.planning_budget_usd = planning_budget_usd
+        self.planning_max_turns = planning_max_turns
+        self.planning_timeout_s = planning_timeout_s
+        self.plan_max_attempts = plan_max_attempts
 
     async def start_project(self, req: ProjectRequest) -> ProjectId:
         """Create the Project, check its repository, then ask the clarifying questions.
@@ -179,6 +216,184 @@ class MasterAgentService:
 
     async def project_view(self, project_id: ProjectId) -> ProjectView:
         return await self._view(project_id)
+
+    async def propose_plan(self, project_id: ProjectId) -> PlanView:
+        """Run the planning session, validate its Plan and store it for approval."""
+        view = await self._view(project_id)
+        if view.status != "planning":
+            raise PlanStateError(
+                f"Project {project_id} is in {view.status}, not planning; "
+                "a Plan cannot be proposed."
+            )
+        answers = [
+            (question.question, question.answer, question.state) for question in view.questions
+        ]
+        retry_reason: str | None = None
+        failures: list[tuple[str, ...]] = []
+        for attempt in range(1, max(self.plan_max_attempts, 1) + 1):
+            spec = SessionSpec(
+                project_id=view.project_id,
+                role="master",
+                prompt=build_planning_prompt(
+                    view.name, view.goal, answers, view.budget_usd, retry_reason
+                ),
+                system_prompt=PLANNING_SYSTEM_PROMPT,
+                output_schema=PLANNING_OUTPUT_SCHEMA,
+                model=self.planning_model,
+                max_turns=self.planning_max_turns,
+                budget_usd=self.planning_budget_usd,
+                timeout_s=self.planning_timeout_s,
+            )
+            session_id: uuid.UUID | None = None
+            plan: PlanDraft | None = None
+            reasons: tuple[str, ...]
+            validation_flags: tuple[str, ...] = ()
+            try:
+                handle = await self.sessions.start(spec)
+                session_id = handle.session_id
+                result = await self.sessions.wait(handle.session_id)
+            except Exception as error:
+                reasons = (f"session error {type(error).__name__}",)
+            else:
+                if result.status != "completed":
+                    reasons = (f"session {result.status}",)
+                else:
+                    plan, reasons = parse_plan(result.structured_output)
+                    if plan is not None:
+                        validation = validate_plan(plan, view.budget_usd)
+                        reasons = validation.errors
+                        validation_flags = validation.flagged_capabilities
+                        if reasons:
+                            plan = None
+            if plan is None:
+                failures.append(reasons)
+                await self._record_planning_failure(project_id, session_id, attempt, reasons)
+                retry_reason = "; ".join(reasons)
+                continue
+            return await self._store_plan(
+                view,
+                plan,
+                validation_flags,
+                session_id,
+            )
+        last_reasons = failures[-1] if failures else ("no planning attempt ran",)
+        raise PlanningFailedError(project_id, last_reasons)
+
+    async def plan_view(self, project_id: ProjectId) -> PlanView:
+        plan = await self.store.plan(project_id)
+        if plan is None:
+            if await self.store.status(project_id) is None:
+                raise ProjectNotFoundError(f"No Project {project_id}.")
+            raise PlanNotFoundError(f"Project {project_id} has no Plan.")
+        return plan
+
+    async def _record_planning_failure(
+        self,
+        project_id: uuid.UUID,
+        session_id: uuid.UUID | None,
+        attempt: int,
+        reasons: tuple[str, ...],
+    ) -> None:
+        async with self.bus.transaction() as tx:
+            await tx.record(
+                Event(
+                    type=PLAN_VALIDATION_FAILED,
+                    actor=ACTOR,
+                    project_id=project_id,
+                    session_id=session_id,
+                    payload={
+                        "attempt": attempt,
+                        "reasons": list(reasons),
+                    },
+                )
+            )
+
+    async def _store_plan(
+        self,
+        view: ProjectView,
+        plan_draft: PlanDraft,
+        flagged_capabilities: tuple[str, ...],
+        session_id: uuid.UUID | None,
+    ) -> PlanView:
+        plan_id = new_id()
+        task_ids = {task.key.strip(): new_id() for task in plan_draft.tasks}
+        milestones = tuple(
+            NewMilestone(
+                milestone_id=new_id(),
+                ordinal=ordinal,
+                title=milestone.title.strip(),
+                description=milestone.description,
+            )
+            for ordinal, milestone in enumerate(plan_draft.milestones, 1)
+        )
+        tasks = tuple(
+            NewTask(
+                task_id=task_ids[task.key.strip()],
+                key=task.key.strip(),
+                title=task.title.strip(),
+                description=task.description,
+                role=task.role.strip(),
+                required_capabilities=task_capabilities(task),
+                acceptance_criteria=tuple(
+                    criterion.strip() for criterion in task.acceptance_criteria
+                ),
+                depends_on=tuple(task.depends_on),
+                write_paths=tuple(task.write_paths),
+                suggested_workflow=task.suggested_workflow,
+                reviewer_capability=task.reviewer_capability.strip(),
+                priority=task.priority,
+                estimated_cost_usd=task.estimated_cost_usd,
+                resources=dict(task.resources),
+            )
+            for task in plan_draft.tasks
+        )
+        estimate = sum((task.estimated_cost_usd for task in plan_draft.tasks), Decimal("0"))
+        async with self.bus.transaction() as tx:
+            status = await self._locked_status(tx, view.project_id)
+            if status != "planning":
+                raise PlanStateError(
+                    f"Project {view.project_id} changed to {status} while planning ran."
+                )
+            previous = await self.store.plan(view.project_id, tx.session, for_update=True)
+            version = 1 if previous is None else previous.version + 1
+            new_plan = NewPlan(
+                plan_id=plan_id,
+                project_id=view.project_id,
+                version=version,
+                summary=plan_draft.summary.strip(),
+                plan=plan_draft,
+                budget_estimate_usd=estimate,
+                flagged_capabilities=flagged_capabilities,
+                created_by_session_id=session_id,
+                milestones=milestones,
+                tasks=tasks,
+            )
+            await self.store.save_plan(new_plan, tx.session)
+            await tx.record(
+                Event(
+                    type=PLAN_PROPOSED,
+                    actor=ACTOR,
+                    project_id=view.project_id,
+                    session_id=session_id,
+                    payload={
+                        "plan_id": str(plan_id),
+                        "version": version,
+                        "decision": "proposed",
+                        "flagged_capabilities": list(flagged_capabilities),
+                    },
+                )
+            )
+            await self._apply_transition(
+                tx,
+                view.project_id,
+                "planning",
+                "awaiting_plan_approval",
+                "plan validated and proposed",
+            )
+        stored = await self.store.plan(view.project_id)
+        if stored is None:
+            raise PlanNotFoundError(f"Project {view.project_id} has no Plan.")
+        return stored
 
     async def _view(
         self, project_id: uuid.UUID, tx: _EventTransactionPort | None = None

@@ -8,12 +8,22 @@ of the store's own, for reads.
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 
+from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from agentos.pillars.master_agent.interface import DiscoveryAnswer, ProjectStatus, ProjectView
+from agentos.pillars.master_agent.interface import (
+    DiscoveryAnswer,
+    PlanDraft,
+    PlanStatus,
+    PlanView,
+    ProjectStatus,
+    ProjectView,
+    TaskView,
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +45,47 @@ class NewQuestion:
     ordinal: int
     question: str
     rationale: str | None
+
+
+@dataclass(frozen=True)
+class NewMilestone:
+    milestone_id: uuid.UUID
+    ordinal: int
+    title: str
+    description: str | None
+
+
+@dataclass(frozen=True)
+class NewTask:
+    task_id: uuid.UUID
+    key: str
+    title: str
+    description: str | None
+    role: str
+    required_capabilities: tuple[str, ...]
+    acceptance_criteria: tuple[str, ...]
+    depends_on: tuple[str, ...]
+    write_paths: tuple[str, ...]
+    suggested_workflow: str | None
+    reviewer_capability: str
+    priority: int
+    estimated_cost_usd: Decimal
+    resources: dict[str, JsonValue]
+    max_review_cycles: int = 3
+
+
+@dataclass(frozen=True)
+class NewPlan:
+    plan_id: uuid.UUID
+    project_id: uuid.UUID
+    version: int
+    summary: str
+    plan: PlanDraft
+    budget_estimate_usd: Decimal
+    flagged_capabilities: tuple[str, ...]
+    created_by_session_id: uuid.UUID | None
+    milestones: tuple[NewMilestone, ...]
+    tasks: tuple[NewTask, ...]
 
 
 class ProjectStore(Protocol):
@@ -70,3 +121,63 @@ class ProjectStore(Protocol):
     async def view(
         self, project_id: uuid.UUID, session: AsyncSession | None = None
     ) -> ProjectView | None: ...
+
+    async def save_plan(self, plan: NewPlan, session: AsyncSession | None = None) -> None: ...
+
+    async def plan(
+        self,
+        project_id: uuid.UUID,
+        session: AsyncSession | None = None,
+        *,
+        for_update: bool = False,
+    ) -> PlanView | None:
+        """The Project's latest Plan, if any; `for_update` locks the plan row."""
+        ...
+
+    async def plan_by_id(
+        self, plan_id: uuid.UUID, session: AsyncSession | None = None
+    ) -> PlanView | None: ...
+
+    async def save_plan_snapshot(
+        self,
+        plan_id: uuid.UUID,
+        summary: str,
+        plan: PlanDraft,
+        budget_estimate_usd: Decimal,
+        flagged_capabilities: tuple[str, ...],
+        session: AsyncSession | None = None,
+    ) -> None: ...
+
+    async def save_plan_roster(
+        self,
+        plan_id: uuid.UUID,
+        roster: dict[str, JsonValue] | None,
+        session: AsyncSession | None = None,
+    ) -> None: ...
+
+    async def decide_plan(
+        self,
+        plan_id: uuid.UUID,
+        status: PlanStatus,
+        decision_note: str | None,
+        decided_at: datetime | None,
+        session: AsyncSession | None = None,
+    ) -> None: ...
+
+    async def task(
+        self, task_id: uuid.UUID, session: AsyncSession | None = None
+    ) -> TaskView | None: ...
+
+    async def save_task(self, task: TaskView, session: AsyncSession | None = None) -> None:
+        """Update an existing Task row and its dependencies by keys."""
+        ...
+
+    async def delete_task(
+        self, task_id: uuid.UUID, session: AsyncSession | None = None
+    ) -> None: ...
+
+    async def add_spent(
+        self, project_id: uuid.UUID, amount: Decimal, session: AsyncSession | None = None
+    ) -> Decimal:
+        """Add `amount` to the Project's spent total and return the new total."""
+        ...

@@ -661,3 +661,11 @@ Differences from CORE_PILLARS §5, for the owner to accept: `retry_discovery` is
 Not in this ticket: planning (#63); the in-process read-only MCP tools (`get_project_state`, `get_repo_inspection`) named in CORE_PILLARS §5 (the discovery prompt carries the name and goal instead); API endpoints (#78–#80).
 
 Verification: `scripts/check.sh` with `AGENTOS_TEST_COMPOSE_PROJECT=agentos-test-m26-06`, `AGENTOS_TEST_DB_PORT=55448`. The opt-in real-session test (`tests/integration/pillars/master_agent/test_real_discovery.py`) exists but was not run; the owner runs it with `AGENTOS_RUN_REAL_MODEL_TESTS=1`.
+
+### Planning with validation (issue #63, 2026-12-17)
+
+- **`propose_plan`**: runs the host `master` planning Session (`planning-v1`) with the Project goal, discovery answers and budget. Code parses `PlanDraft` and validates it before any state changes: unique task keys, non-blank fields, non-empty acceptance criteria, known dependency keys, acyclic dependency graph, write paths using the Repo Manager's repository-relative rules, and total task estimate within the Project budget.
+- **Unknown capabilities** are retained in the stored Plan and returned in `flagged_capabilities`; they are never dropped.
+- **Bounded re-planning**: an invalid proposal is recorded as `master.plan.validation_failed` with its reasons and sent back to the model once (two attempts by default). After the last failure `PlanningFailedError` carries the reasons and the Project stays `planning`.
+- **Storage**: revision `0009` adds `project_plans`, `milestones`, `tasks` (including required capabilities, workflow suggestion, reviewer capability, estimate, retry counters and active workspace/session links) and `task_dependencies`, with the Plan's Tasks and dependency graph written together with `master.plan.proposed` and the `planning → awaiting_plan_approval` transition in one event-bus transaction.
+- **Deferred**: ADR 0013's cross-owner task links are not added because existing Session/Repo/Feedback integration fixtures insert placeholder task ids at head; `workspace_id`, `session_id` and `agent_instance_id` links owned by M2.6's Task table are present.

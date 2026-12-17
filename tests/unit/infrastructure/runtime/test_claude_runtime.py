@@ -10,6 +10,7 @@ from typing import Any, Protocol
 import pytest
 
 from agentos.infrastructure.runtime import (
+    RuntimeCapabilities,
     RuntimeEvent,
     RuntimeRequest,
     RuntimeResult,
@@ -342,6 +343,29 @@ def test_claude_runtime_declares_its_provider_and_runtime_ids(tmp_path: Path) ->
 
     assert runtime.provider_id == "anthropic"
     assert runtime.runtime_id == "claude-agent-sdk"
+
+
+def test_claude_runtime_declares_its_supported_and_unsupported_capabilities(
+    tmp_path: Path,
+) -> None:
+    runtime = ClaudeRuntime(tmp_path)
+
+    assert runtime.capabilities == RuntimeCapabilities(
+        providers=frozenset({"anthropic"}),
+        structured_output=True,
+        built_in_tools=False,
+        mcp=False,
+        per_tool_permissions=False,
+        hard_budget=True,
+        resume=False,
+        environments=frozenset({"host"}),
+    )
+    assert runtime.capabilities.supports("structured_output")
+    assert runtime.capabilities.supports("hard_budget")
+    assert not runtime.capabilities.supports("resume")
+    assert not runtime.capabilities.supports("built_in_tools")
+    assert runtime.capabilities.runs_in("host")
+    assert not runtime.capabilities.runs_in("container")
 
 
 @pytest.mark.parametrize(

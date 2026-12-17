@@ -6,6 +6,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field, JsonValue
 
+from agentos.infrastructure.runtime import RuntimeFeature
+
 SessionRole = Literal["master", "feedback_review", "feedback_check", "worker"]
 SessionStatus = Literal[
     "starting",
@@ -29,6 +31,7 @@ class SessionSpec(BaseModel, frozen=True):
     prompt: str
     system_prompt: str = ""
     output_schema: dict[str, JsonValue] | None = None
+    required_features: frozenset[RuntimeFeature] = frozenset()
     model: str = Field(min_length=1)
     max_turns: int = Field(gt=0)
     budget_usd: Decimal = Field(gt=0)

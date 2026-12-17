@@ -13,7 +13,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from agentos.core.errors import AgentOSError
 from agentos.core.ids import new_id
 from agentos.infrastructure.events import EventBus, EventTransaction
-from agentos.infrastructure.runtime import FakeRuntime, Hang, Raise, RuntimeResult, UsageUpdate
+from agentos.infrastructure.runtime import (
+    FakeRuntime,
+    Hang,
+    Raise,
+    RuntimeCapabilities,
+    RuntimeEvent,
+    RuntimeRequest,
+    RuntimeResult,
+    UsageUpdate,
+)
 from agentos.infrastructure.storage.postgres.engine import create_engine, create_session_factory
 from agentos.infrastructure.storage.postgres.models import (
     AgentInstanceRow,
@@ -918,3 +927,169 @@ async def test_an_interrupted_session_still_names_its_provider_and_runtime(
     assert (result.provider, result.runtime) == ("anthropic", "claude-agent-sdk")
     assert (view.provider, view.runtime) == ("anthropic", "claude-agent-sdk")
     assert view.runtime_session_ref is None
+
+
+def make_capabilities(**changes: object) -> RuntimeCapabilities:
+    values: dict[str, object] = {
+        "providers": frozenset({"fake"}),
+        "structured_output": True,
+        "built_in_tools": True,
+        "mcp": True,
+        "per_tool_permissions": True,
+        "hard_budget": True,
+        "resume": True,
+        "environments": frozenset({"host"}),
+    }
+    values.update(changes)
+    return RuntimeCapabilities.model_validate(values)
+
+
+class NeverStartedRuntime:
+    """Fails the test if the Session Manager ever calls run()."""
+
+    provider_id = "fake"
+    runtime_id = "fake"
+
+    def __init__(self, capabilities: RuntimeCapabilities) -> None:
+        self.capabilities = capabilities
+        self.started = False
+
+    async def run(self, request: RuntimeRequest) -> AsyncIterator[RuntimeEvent]:
+        self.started = True
+        raise AssertionError("runtime started for a Session it cannot run")
+        yield  # pragma: no cover
+
+
+async def test_supported_required_features_start_and_run(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = FakeRuntime([make_runtime_result()])
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+    spec = make_spec(
+        project_id,
+        output_schema={"type": "object"},
+        required_features=frozenset({"structured_output", "built_in_tools"}),
+    )
+
+    handle = await manager.start(spec)
+    result = await manager.wait(handle.session_id)
+
+    assert result.status == "completed"
+    assert len(runtime.requests) == 1
+    assert [event.type for event in await bus.replay()] == [
+        "session.started",
+        "session.completed",
+    ]
+
+
+async def test_unsupported_required_feature_refuses_session_before_runtime_call(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = NeverStartedRuntime(make_capabilities(resume=False))
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+    spec = make_spec(project_id, required_features=frozenset({"resume"}))
+
+    handle = await manager.start(spec)
+    result = await manager.wait(handle.session_id)
+
+    assert not runtime.started
+    assert result.status == "failed"
+    assert result.failure_reason == "unsupported_runtime_capability:resume"
+    assert (result.provider, result.runtime) == ("fake", "fake")
+    async with session_factory() as session:
+        row = await session.get(SessionRow, handle.session_id)
+    assert row is not None
+    assert row.status == "failed"
+    assert row.failure_reason == "unsupported_runtime_capability:resume"
+    assert row.spent_usd == Decimal(0)
+    events = await bus.replay()
+    assert [event.type for event in events] == ["session.failed"]
+    assert events[0].session_id == handle.session_id
+    assert events[0].payload == {
+        "session_id": str(handle.session_id),
+        "role": "worker",
+        "status": "failed",
+        "reason": "unsupported_runtime_capability:resume",
+        "checkpoint_id": None,
+        "cost_usd": "0",
+        "turns": 0,
+    }
+
+
+async def test_fake_runtime_without_required_feature_is_refused_before_its_script_runs(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = FakeRuntime(
+        [make_runtime_result()],
+        capabilities=make_capabilities(resume=False),
+    )
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+
+    handle = await manager.start(make_spec(project_id, required_features=frozenset({"resume"})))
+    result = await manager.wait(handle.session_id)
+
+    assert runtime.requests == []
+    assert result.status == "failed"
+    assert result.failure_reason == "unsupported_runtime_capability:resume"
+
+
+async def test_output_schema_requires_structured_output_capability(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = NeverStartedRuntime(make_capabilities(structured_output=False))
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+
+    handle = await manager.start(make_spec(project_id, output_schema={"type": "object"}))
+    result = await manager.wait(handle.session_id)
+
+    assert not runtime.started
+    assert result.status == "failed"
+    assert result.failure_reason == "unsupported_runtime_capability:structured_output"
+
+
+async def test_every_session_requires_hard_budget_and_host_support(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    no_budget = NeverStartedRuntime(make_capabilities(hard_budget=False))
+    budget_manager = SessionManager(no_budget, session_factory, bus, tmp_path)
+
+    budget_handle = await budget_manager.start(make_spec(project_id))
+    budget_result = await budget_manager.wait(budget_handle.session_id)
+
+    assert not no_budget.started
+    assert budget_result.status == "failed"
+    assert budget_result.failure_reason == "unsupported_runtime_capability:hard_budget"
+
+    container_only = NeverStartedRuntime(make_capabilities(environments=frozenset({"container"})))
+    host_manager = SessionManager(container_only, session_factory, bus, tmp_path)
+
+    host_handle = await host_manager.start(make_spec(project_id))
+    host_result = await host_manager.wait(host_handle.session_id)
+
+    assert not container_only.started
+    assert host_result.status == "failed"
+    assert host_result.failure_reason == "unsupported_runtime_capability:host"
+
+
+async def test_refusal_records_multiple_missing_features_in_a_stable_order(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = NeverStartedRuntime(make_capabilities(resume=False, mcp=False))
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+
+    handle = await manager.start(
+        make_spec(project_id, required_features=frozenset({"resume", "mcp"}))
+    )
+    result = await manager.wait(handle.session_id)
+
+    assert result.status == "failed"
+    assert result.failure_reason == "unsupported_runtime_capability:mcp,resume"
+    events = await bus.replay()
+    assert [event.type for event in events] == ["session.failed"]
+    assert events[0].payload["reason"] == "unsupported_runtime_capability:mcp,resume"

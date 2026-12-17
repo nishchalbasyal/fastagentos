@@ -18,6 +18,7 @@ from agentos.core.ids import new_id
 from agentos.infrastructure.events import Event, EventBus, EventTransaction
 from agentos.infrastructure.runtime import (
     AgentRuntime,
+    RuntimeFeature,
     RuntimeRequest,
     RuntimeResult,
     TextDelta,
@@ -52,6 +53,10 @@ class _RunState:
     started: bool = False
 
 
+async def _completed_result(result: SessionResult) -> SessionResult:
+    return result
+
+
 class SessionManager:
     def __init__(
         self,
@@ -72,6 +77,10 @@ class SessionManager:
     async def start(self, spec: SessionSpec) -> SessionHandle:
         if spec.role == "worker" and spec.agent_instance_id is None:
             raise AgentOSError("A worker Session requires agent_instance_id")
+
+        missing = self._missing_capabilities(spec)
+        if missing:
+            return await self._refuse(spec, missing)
 
         session_id = new_id()
         async with self._event_bus.transaction() as tx:
@@ -113,6 +122,62 @@ class SessionManager:
         self._states[session_id] = state
         task = asyncio.create_task(self._run_session(session_id, spec, state))
         self._tasks[session_id] = task
+        return SessionHandle(session_id=session_id)
+
+    def _missing_capabilities(self, spec: SessionSpec) -> list[str]:
+        required_features: set[RuntimeFeature] = set(spec.required_features)
+        if spec.output_schema is not None:
+            required_features.add("structured_output")
+        required_features.add("hard_budget")
+
+        capabilities = self._runtime.capabilities
+        missing: list[str] = []
+        for feature in sorted(required_features):
+            if not capabilities.supports(feature):
+                missing.append(feature)
+        if not capabilities.runs_in("host"):
+            missing.append("host")
+        return missing
+
+    async def _refuse(self, spec: SessionSpec, missing: list[str]) -> SessionHandle:
+        session_id = new_id()
+        reason = f"unsupported_runtime_capability:{','.join(missing)}"
+        now = utc_now()
+        result = SessionResult(
+            status="failed",
+            cost_usd=Decimal(0),
+            turns=0,
+            failure_reason=reason,
+            provider=self._runtime.provider_id,
+            runtime=self._runtime.runtime_id,
+        )
+        async with self._event_bus.transaction() as tx:
+            row = SessionRow(
+                id=session_id,
+                project_id=spec.project_id,
+                task_id=spec.task_id,
+                agent_instance_id=spec.agent_instance_id,
+                role=spec.role,
+                status="failed",
+                model=spec.model,
+                max_turns=spec.max_turns,
+                budget_usd=spec.budget_usd,
+                spent_usd=Decimal(0),
+                turns=0,
+                input_tokens=0,
+                output_tokens=0,
+                cache_read_tokens=0,
+                cache_write_tokens=0,
+                workspace_id=spec.workspace_id,
+                provider=self._runtime.provider_id,
+                runtime=self._runtime.runtime_id,
+                failure_reason=reason,
+                started_at=now,
+                ended_at=now,
+            )
+            tx.session.add(row)
+            await tx.record(self._terminal_event(row, reason, None, Decimal(0), 0))
+        self._tasks[session_id] = asyncio.create_task(_completed_result(result))
         return SessionHandle(session_id=session_id)
 
     async def wait(self, session_id: uuid.UUID) -> SessionResult:

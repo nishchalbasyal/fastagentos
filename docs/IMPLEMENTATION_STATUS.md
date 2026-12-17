@@ -2,9 +2,10 @@
 
 This document is the **source of truth** for what exists. Every claim below is backed by a file in the repository or by a command whose output is recorded in §10. Anything not listed as implemented is **planned only**.
 
-- **Last updated:** 2026-12-16
+- **Last updated:** 2026-12-17
 - **Phase:** 1 (architecture and foundation): **complete**
 - **Phase 2:** in progress. **M2.1 Foundation: complete** (2026-12-15), merged to `main` (b27590c)
+- **Desktop Beta:** Docker endpoint discovery and readiness are implemented in `agentos.infrastructure.isolation`; Windows acceptance checks remain owner-run.
 - **Next milestones:** M2.2 Session Manager, M2.3 MultiAgent Manager and M2.4 Repo Manager, built in parallel on separate branches. Their plans are drafted and reviewed, not yet committed ([NEXT_PHASE_HANDOFF.md](NEXT_PHASE_HANDOFF.md))
 
 ## 1. Current state in one paragraph

@@ -9,7 +9,24 @@ import httpx
 
 from tests.integration.serve_helper import free_port, running_server
 
-_UNAVAILABLE = {"status": "error", "database": "unavailable"}
+_DOCKER_STATES = {
+    "ready",
+    "not installed",
+    "not running",
+    "starting",
+    "Windows-containers mode",
+}
+
+
+def _assert_health(response: httpx.Response, database: str) -> None:
+    body = response.json()
+    docker = body["docker"]
+    assert body["database"] == database
+    assert docker["state"] in _DOCKER_STATES
+    assert set(docker) == {"state", "engine_name", "endpoint", "fix"}
+    assert docker["fix"]
+    assert body["status"] == ("ok" if database == "ok" else "error")
+    assert response.status_code == (200 if database == "ok" else 503)
 
 
 def _get_health(port: int) -> tuple[httpx.Response, float]:
@@ -21,16 +38,14 @@ def _get_health(port: int) -> tuple[httpx.Response, float]:
 def test_agentos_serve_reports_database_ok(migrated_db_url: str, tmp_path: Path) -> None:
     with running_server(migrated_db_url, tmp_path) as port:
         response, _ = _get_health(port)
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok", "database": "ok"}
+    _assert_health(response, "ok")
 
 
 def test_serve_starts_and_reports_503_when_database_port_is_closed(tmp_path: Path) -> None:
     url = f"postgresql+psycopg://u:p@127.0.0.1:{free_port()}/db"
     with running_server(url, tmp_path) as port:
         response, elapsed = _get_health(port)
-    assert response.status_code == 503
-    assert response.json() == _UNAVAILABLE
+    _assert_health(response, "unavailable")
     assert elapsed < 3
 
 
@@ -66,6 +81,5 @@ def test_serve_reports_503_within_3s_when_database_hangs(tmp_path: Path) -> None
         url = f"postgresql+psycopg://u:p@127.0.0.1:{db_port}/db"
         with running_server(url, tmp_path) as port:
             response, elapsed = _get_health(port)
-    assert response.status_code == 503
-    assert response.json() == _UNAVAILABLE
+    _assert_health(response, "unavailable")
     assert elapsed < 3

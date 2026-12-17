@@ -3,7 +3,9 @@ from typing import Any
 
 import pytest
 
+import agentos.cli
 from agentos.cli import main
+from agentos.infrastructure.isolation import DockerReadiness, DockerState
 
 
 def test_serve_without_password_exits_2(
@@ -56,6 +58,41 @@ def test_serve_with_malformed_database_url_exits_2_without_traceback(
     assert "configuration error" in err
     assert "Traceback" not in err
     assert "SECRETFRAG" not in err
+
+
+def test_doctor_prints_readiness_and_exits_nonzero_when_not_ready(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def _readiness(*, timeout_s: float) -> DockerReadiness:
+        assert timeout_s == 10
+        return DockerReadiness(
+            state=DockerState.NOT_RUNNING,
+            engine_name=None,
+            endpoint=None,
+            fix="Start Docker Desktop.",
+        )
+
+    monkeypatch.setattr(agentos.cli, "get_docker_readiness", _readiness, raising=False)
+    assert main(["doctor"]) == 1
+    output = capsys.readouterr().out
+    assert "not running" in output
+    assert "Start Docker Desktop." in output
+
+
+def test_doctor_exits_zero_when_docker_is_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _readiness(*, timeout_s: float) -> DockerReadiness:
+        assert timeout_s == 10
+        return DockerReadiness(
+            state=DockerState.READY,
+            engine_name="Docker Desktop",
+            endpoint="npipe:////./pipe/docker_engine",
+            fix="No action needed.",
+        )
+
+    monkeypatch.setattr(agentos.cli, "get_docker_readiness", _readiness, raising=False)
+    assert main(["doctor"]) == 0
 
 
 def test_serve_binds_loopback_on_default_port(

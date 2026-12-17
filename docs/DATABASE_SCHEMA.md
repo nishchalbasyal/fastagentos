@@ -85,8 +85,13 @@ Class **P**.
 | `question` | text | no | |
 | `rationale` | text | yes | why the Master Agent asks |
 | `answer` | text | yes | |
-| `answered_at` | timestamptz | yes | |
+| `answered_at` | timestamptz | yes | set exactly when `answer` is set |
+| `skipped_at` | timestamptz | yes | set when the user skips the question; never together with `answer` |
 | `created_at` | timestamptz | no | |
+
+Created by revision `0008` (M2.6, #62). A question is *open* (no answer, not skipped), *answered* or *skipped*; an answer may replace a skip, and the reverse, while the Project is in `discovery`.
+
+Checks: `ordinal >= 1`; `answer IS NULL OR skipped_at IS NULL`; `(answer IS NULL) = (answered_at IS NULL)`.
 
 Indexes: `UNIQUE (project_id, ordinal)`, which serves listing the questions in order.
 

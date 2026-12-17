@@ -66,6 +66,8 @@ def test_upgrade_creates_tables(migrated_db_url: str) -> None:
         # M2.4 Repo Manager
         "repositories",
         "workspaces",
+        # M2.6 Master Agent
+        "discovery_questions",
         # M2.5 Feedback Agent
         "evaluations",
         "human_feedback",

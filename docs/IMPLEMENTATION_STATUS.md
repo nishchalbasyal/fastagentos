@@ -622,3 +622,23 @@ Verification: `scripts/check.sh` with an isolated test stack (`AGENTOS_TEST_COMP
 
 - Issue #60 adds OpenAI `sk-` credential redaction to events and shared secret scanning.
 
+### Runtime capabilities and refusal (issue #58, 2026-12-17)
+
+ADR 0014 points 4–5, no migration and no dependency:
+
+- **Runtime capability contract:**
+  - `RuntimeCapabilities` in `infrastructure/runtime/model.py` declares `providers`, `structured_output`, `built_in_tools`, `mcp`, `per_tool_permissions`, `hard_budget`, `resume` and `environments` (`host` / `container`), with `supports(feature)` and `runs_in(environment)`.
+  - `AgentRuntime.capabilities` exposes it on the port.
+  - `ClaudeRuntime` declares `anthropic`; `structured_output` and `hard_budget` are true, `built_in_tools`, `mcp`, `per_tool_permissions` and `resume` are false, and it runs in `host` only.
+  - `FakeRuntime` supports every feature in `host` and `container` unless a test passes `capabilities`; its default `providers` follows its `provider_id`.
+- **Session refusal:**
+  - `SessionSpec.required_features` lets a caller declare features a Session needs. The Session Manager always requires `hard_budget` and the `host` environment, and requires `structured_output` whenever `output_schema` is set.
+  - If the runtime lacks any requirement, `SessionManager.start` records a failed Session row and one `session.failed` event with reason `unsupported_runtime_capability:<comma-separated sorted items>` — no `session.started` event, no runtime call, zero spend — and returns a handle whose `wait` result is `failed` with that reason.
+- **Tests:** unit tests cover supported and unsupported capabilities for `ClaudeRuntime` and `FakeRuntime`; integration tests cover the supported case, output-schema implication, mandatory hard-budget and host checks, stable multi-feature reasons, and refusal before the runtime is called (including a fake that fails the test if started).
+
+Verification:
+- `uv run pytest tests/unit/infrastructure/runtime -q`: 38 passed.
+- `uv run pytest tests/integration/test_session_manager.py -q` (isolated test stack): 34 passed.
+- `uv run pytest tests/unit -q`: 574 passed.
+- `bash scripts/check.sh` (isolated test stack `agentos-test-58` / port 56058): exit 0, `704 passed, 1 skipped` (the opt-in real-model test).
+

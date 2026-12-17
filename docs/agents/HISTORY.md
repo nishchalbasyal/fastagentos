@@ -129,3 +129,8 @@
 - The 17–19 December plan table, with its fixed workers, is removed. Blockers on GitHub give the order; the task notes moved to `prompts/issues/<number>.md`.
 - `BLUEPRINT.md` also lists every task (M2.2 … BETA) with its issues, and `scripts/tasks.py` shows their live status. The owner can assign a whole task; its worker keeps the status, works on one branch, and finishes the issues after the merge.
 - The merge closes issues (`Closes #n`), which replaces "the reviewer closes". Unchanged: an independent review first, and the owner pushes and merges.
+
+## 2026-12-17: #58 Runtime capabilities accepted (M2.5.1)
+
+- #58 = a55a4dd on `task/m2.5.1`. First round at ff63460 was FIX (sort order, provider check, blank provider names); fixed in a55a4dd. Built by OpenCode, reviewed by Claude. `scripts/check.sh`: 712 passed, 1 skipped, 39 warnings in 73.54s (0:01:13).
+- Not verified: the opt-in real-model test.

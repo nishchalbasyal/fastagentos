@@ -137,7 +137,9 @@ class SessionManager:
                 missing.append(feature)
         if not capabilities.runs_in("host"):
             missing.append("host")
-        return missing
+        if self._runtime.provider_id not in capabilities.providers:
+            missing.append(f"provider:{self._runtime.provider_id}")
+        return sorted(missing)
 
     async def _refuse(self, spec: SessionSpec, missing: list[str]) -> SessionHandle:
         session_id = new_id()

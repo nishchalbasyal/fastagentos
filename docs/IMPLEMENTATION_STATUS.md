@@ -628,17 +628,18 @@ ADR 0014 points 4–5, no migration and no dependency:
 
 - **Runtime capability contract:**
   - `RuntimeCapabilities` in `infrastructure/runtime/model.py` declares `providers`, `structured_output`, `built_in_tools`, `mcp`, `per_tool_permissions`, `hard_budget`, `resume` and `environments` (`host` / `container`), with `supports(feature)` and `runs_in(environment)`.
+  - Provider names must be non-empty, non-blank and have no surrounding whitespace; an empty provider set is rejected.
   - `AgentRuntime.capabilities` exposes it on the port.
   - `ClaudeRuntime` declares `anthropic`; `structured_output` and `hard_budget` are true, `built_in_tools`, `mcp`, `per_tool_permissions` and `resume` are false, and it runs in `host` only.
   - `FakeRuntime` supports every feature in `host` and `container` unless a test passes `capabilities`; its default `providers` follows its `provider_id`.
 - **Session refusal:**
-  - `SessionSpec.required_features` lets a caller declare features a Session needs. The Session Manager always requires `hard_budget` and the `host` environment, and requires `structured_output` whenever `output_schema` is set.
-  - If the runtime lacks any requirement, `SessionManager.start` records a failed Session row and one `session.failed` event with reason `unsupported_runtime_capability:<comma-separated sorted items>` — no `session.started` event, no runtime call, zero spend — and returns a handle whose `wait` result is `failed` with that reason.
-- **Tests:** unit tests cover supported and unsupported capabilities for `ClaudeRuntime` and `FakeRuntime`; integration tests cover the supported case, output-schema implication, mandatory hard-budget and host checks, stable multi-feature reasons, and refusal before the runtime is called (including a fake that fails the test if started).
+  - `SessionSpec.required_features` lets a caller declare features a Session needs. The Session Manager always requires `hard_budget`, the `host` environment, and that the runtime's `provider_id` is listed in `capabilities.providers`; it requires `structured_output` whenever `output_schema` is set.
+  - If the runtime lacks any requirement, `SessionManager.start` records a failed Session row and one `session.failed` event with reason `unsupported_runtime_capability:<comma-separated sorted items>` — items are feature names, `host` when the host environment is unavailable, and `provider:<id>` when the runtime's provider is not declared; the whole list is sorted — no `session.started` event, no runtime call, zero spend — and returns a handle whose `wait` result is `failed` with that reason.
+- **Tests:** unit tests cover supported and unsupported capabilities for `ClaudeRuntime` and `FakeRuntime`, plus provider-name validation; integration tests cover the supported case, output-schema implication, mandatory hard-budget and host checks, provider declaration, stable sorted reasons including features together with host, and refusal before the runtime is called (including a fake that fails the test if started).
 
 Verification:
-- `uv run pytest tests/unit/infrastructure/runtime -q`: 38 passed.
-- `uv run pytest tests/integration/test_session_manager.py -q` (isolated test stack): 34 passed.
-- `uv run pytest tests/unit -q`: 574 passed.
-- `bash scripts/check.sh` (isolated test stack `agentos-test-58` / port 56058): exit 0, `704 passed, 1 skipped` (the opt-in real-model test).
+- `uv run pytest tests/unit/infrastructure/runtime -q`: 44 passed.
+- `uv run pytest tests/integration/test_session_manager.py -q` (isolated test stack): 36 passed.
+- `uv run pytest tests/unit -q`: 580 passed.
+- `bash scripts/check.sh` (isolated test stack `agentos-test-58` / port 56058): exit 0, `712 passed, 1 skipped` (the opt-in real-model test).
 

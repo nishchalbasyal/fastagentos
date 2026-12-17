@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, field_validator
 
 type RuntimeStatus = Literal["completed", "failed", "budget_exhausted", "max_turns"]
 """How a model run ended. `budget_exhausted` is "Cost limit reached" in product text."""
@@ -38,6 +38,13 @@ class RuntimeCapabilities(BaseModel, frozen=True):
     hard_budget: bool
     resume: bool
     environments: frozenset[RuntimeEnvironment] = Field(min_length=1)
+
+    @field_validator("providers")
+    @classmethod
+    def _validate_providers(cls, providers: frozenset[str]) -> frozenset[str]:
+        if any(not provider or provider != provider.strip() for provider in providers):
+            raise ValueError("provider names must be non-blank and have no surrounding whitespace")
+        return providers
 
     def supports(self, feature: RuntimeFeature) -> bool:
         return bool(getattr(self, feature))

@@ -947,10 +947,15 @@ def make_capabilities(**changes: object) -> RuntimeCapabilities:
 class NeverStartedRuntime:
     """Fails the test if the Session Manager ever calls run()."""
 
-    provider_id = "fake"
-    runtime_id = "fake"
-
-    def __init__(self, capabilities: RuntimeCapabilities) -> None:
+    def __init__(
+        self,
+        capabilities: RuntimeCapabilities,
+        *,
+        provider_id: str = "fake",
+        runtime_id: str = "fake",
+    ) -> None:
+        self.provider_id = provider_id
+        self.runtime_id = runtime_id
         self.capabilities = capabilities
         self.started = False
 
@@ -1093,3 +1098,57 @@ async def test_refusal_records_multiple_missing_features_in_a_stable_order(
     events = await bus.replay()
     assert [event.type for event in events] == ["session.failed"]
     assert events[0].payload["reason"] == "unsupported_runtime_capability:mcp,resume"
+
+
+async def test_refusal_sorts_missing_features_and_host_together(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = NeverStartedRuntime(
+        make_capabilities(
+            resume=False,
+            structured_output=False,
+            environments=frozenset({"container"}),
+        )
+    )
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+    spec = make_spec(
+        project_id,
+        output_schema={"type": "object"},
+        required_features=frozenset({"resume"}),
+    )
+
+    handle = await manager.start(spec)
+    result = await manager.wait(handle.session_id)
+
+    assert not runtime.started
+    assert result.status == "failed"
+    assert result.failure_reason == ("unsupported_runtime_capability:host,resume,structured_output")
+    events = await bus.replay()
+    assert [event.type for event in events] == ["session.failed"]
+    assert events[0].payload["reason"] == (
+        "unsupported_runtime_capability:host,resume,structured_output"
+    )
+
+
+async def test_runtime_provider_must_be_declared_in_its_capabilities(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = NeverStartedRuntime(
+        make_capabilities(providers=frozenset({"anthropic"})),
+        provider_id="openai",
+        runtime_id="codex-app-server",
+    )
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+
+    handle = await manager.start(make_spec(project_id))
+    result = await manager.wait(handle.session_id)
+
+    assert not runtime.started
+    assert result.status == "failed"
+    assert result.failure_reason == "unsupported_runtime_capability:provider:openai"
+    assert (result.provider, result.runtime) == ("openai", "codex-app-server")
+    events = await bus.replay()
+    assert [event.type for event in events] == ["session.failed"]
+    assert events[0].payload["reason"] == "unsupported_runtime_capability:provider:openai"

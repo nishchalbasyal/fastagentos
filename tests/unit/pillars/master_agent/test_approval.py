@@ -19,9 +19,11 @@ from agentos.pillars.master_agent.service import MasterAgentService
 from agentos.pillars.multi_agent_manager.interface import (
     AgentInstanceRef,
     ApprovedTaskRoster,
+    Assignment,
     TaskRequirement,
     TaskRosterEntry,
     TaskRosterProposal,
+    WorkerSpec,
 )
 from agentos.pillars.repo_manager.interface import RepositoryRef
 from agentos.pillars.session_manager.interface import SessionResult
@@ -104,6 +106,15 @@ class FakeRosterManager:
                 )
             )
         return TaskRosterProposal(entries=tuple(entries), gaps=tuple(dict.fromkeys(gaps)))
+
+    async def assign(self, task_id: uuid.UUID) -> Assignment:
+        raise AssertionError("approval tests do not dispatch Tasks")
+
+    async def worker_spec(self, instance_id: uuid.UUID, task_id: uuid.UUID) -> WorkerSpec:
+        raise AssertionError("approval tests do not dispatch Tasks")
+
+    async def release(self, instance_id: uuid.UUID) -> None:
+        raise AssertionError("approval tests do not dispatch Tasks")
 
     async def recruit_task_roster(
         self, project_id: uuid.UUID, roster: ApprovedTaskRoster

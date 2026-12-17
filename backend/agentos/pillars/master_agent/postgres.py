@@ -33,6 +33,7 @@ from agentos.pillars.master_agent.interface import (
     TaskView,
 )
 from agentos.pillars.master_agent.store import NewPlan, NewQuestion, ProjectRecord
+from agentos.pillars.multi_agent_manager.interface import TaskAssignmentContext
 
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROSTER = TypeAdapter(PlanRosterView)
@@ -518,3 +519,59 @@ def _task_view(row: TaskRow, depends_on: tuple[str, ...]) -> TaskView:
         started_at=row.started_at,
         completed_at=row.completed_at,
     )
+
+
+class PostgresTaskContextProvider:
+    """Supplies MultiAgent Manager assignment context from the Master Agent's own tables."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def get_task_context(self, task_id: uuid.UUID) -> TaskAssignmentContext:
+
+        async with self._session_factory() as session:
+            task = await session.get(TaskRow, task_id)
+            if task is None:
+                raise LookupError(f"No Task {task_id}.")
+            project = await session.get(ProjectRow, task.project_id)
+            if project is None:
+                raise LookupError(f"No Project {task.project_id}.")
+            plan = await session.scalar(
+                select(ProjectPlanRow)
+                .where(
+                    ProjectPlanRow.project_id == task.project_id,
+                    ProjectPlanRow.status == "approved",
+                )
+                .order_by(ProjectPlanRow.version.desc())
+                .limit(1)
+            )
+            approved_version: uuid.UUID | None = None
+            if plan is not None and isinstance(plan.roster, dict):
+                entries = plan.roster.get("entries")
+                if isinstance(entries, list):
+                    for entry in entries:
+                        if (
+                            isinstance(entry, dict)
+                            and entry.get("task_id") == str(task_id)
+                            and isinstance(entry.get("agent_version_id"), str)
+                        ):
+                            try:
+                                approved_version = uuid.UUID(entry["agent_version_id"])
+                            except ValueError:
+                                approved_version = None
+                            break
+            resources = dict(task.resource_request)
+            resources["priority"] = task.priority
+            return TaskAssignmentContext(
+                project_id=task.project_id,
+                task_id=task.id,
+                role=task.role,
+                project_max_concurrency=project.max_concurrency,
+                title=task.title,
+                acceptance_criteria=tuple(task.acceptance_criteria),
+                write_paths=tuple(task.write_paths),
+                task_resources=resources,
+                required_capabilities=tuple(task.required_capabilities),
+                suggested_workflow=task.suggested_workflow,
+                approved_agent_version_id=approved_version,
+            )

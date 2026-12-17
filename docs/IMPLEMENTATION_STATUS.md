@@ -608,5 +608,13 @@ ADR 0014 point 3, backward compatible, no second runtime adapter:
   The downgrade restores the old names and values.
 - **New import-linter contract:** no Pillar imports a concrete runtime adapter (`agentos.infrastructure.runtime.claude`). A planted import was shown to break it.
 
+### Deferred (accepted by the owner, 2026-12-17)
+
+- The import contract names only `agentos.infrastructure.runtime.claude`. Each new adapter (Codex runtime, OpenAI provider in M2.7b) is added to it.
+- `resume_ref` is never written, and `ClaudeRuntime` refuses it, until resume is built in M2.10.
+- There is no separate usage-mapping type: the four token fields are already provider-neutral.
+- Interrupted Sessions, and checkpoints taken mid-run, store no `runtime_session_ref`; M2.10 must capture it before resume can use it. This behaviour predates the change.
+- `AGENT_LIFECYCLE.md` and `CORE_PILLARS.md` were edited (field rename only), outside the ticket's listed docs.
+
 Verification: `scripts/check.sh` with an isolated test stack (`AGENTOS_TEST_COMPOSE_PROJECT=agentos-test-t01`, `AGENTOS_TEST_DB_PORT=55471`); results in the PR description. The opt-in real-call test (`tests/integration/test_claude_runtime.py`) was updated to the new names but not run; the owner runs it.
 

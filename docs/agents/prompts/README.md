@@ -8,6 +8,9 @@ Claude (as controller) writes every new prompt here, in `codex/` or `copilot/` (
 
 | Prompt | Worker / where it works | Issues | State |
 |---|---|---|---|
+| `copilot/copilot-60-openai-key-redaction.md` | Copilot, `agentos-m251-04` (it creates the worktree) | #60 | **Ready to send.** Send first: smallest ticket. |
+| `copilot/copilot-59-package-format-v1alpha2.md` | Copilot, `agentos-m251-03` (it creates the worktree) | #59 | **Ready to send** after #60 (or in parallel in a second chat). Blocks #63 and #67. |
+| `codex/codex-61-docker-endpoint-discovery.md` | Codex, `agentos-cpp-05` (it creates the worktree) | #61 | **Ready to send.** Blocks #68, #74, #87. Windows hand check is owner-run. |
 | `m2.5-feedback-agent-implement.md` | Codex or Copilot (owner chooses), `agentos-m2.5` | #33–#42 | **Ready to send.** Plan approved and committed (41a3e82). |
 | `codex/codex-6-fix-round-2.md` | Codex, `agentos-m2.2-lifecycle` | #6 | Done in 2eca27f; accepted. |
 | `codex/codex-5-6-fix-round-1.md` | Codex, `agentos-m2.2-lifecycle` | #5, #6 | Done in d8d5794; accepted. #5 and #6 closed. |

@@ -181,7 +181,8 @@ Any worker who wrote none of the commits can review an issue or a whole task, in
 1. In the issue's worktree, read `git diff origin/main...HEAD` against every acceptance criterion, the allowed files and the issue's notes file.
 2. Run the full `bash scripts/check.sh` yourself, with that issue's database settings. The author's result does not count.
 3. Run the feature with real and bad input, beyond the author's tests.
-4. Answer **ACCEPTED** with the commit id and the check's last line, or **FIX** with a numbered list: the problem, how to reproduce it, the expected result. The owner gives the list to the author or to another worker; fixes are new commits, and you review again.
+4. Check the records: every document in the issue's "When finished, update" list matches the code, and `python3 scripts/tasks.py <task>` shows each reviewed issue `in review`. A missing or wrong one is a FIX.
+5. Answer **ACCEPTED** with the commit id and the check's last line, or **FIX** with a numbered list: the problem, how to reproduce it, the expected result. The owner gives the list to the author or to another worker; fixes are new commits, and you review again.
 
 ### What reviews caught
 
@@ -196,9 +197,12 @@ All of these passed the author's unit tests:
 
 | Step | Who | When |
 |---|---|---|
-| Push the branch and open the PR | owner | the reviewer wrote ACCEPTED |
+| Add the `HISTORY.md` entry | the worker who has the task | the reviewer wrote ACCEPTED |
+| Push the branch and open the PR | owner | the entry is committed |
 | Merge the PR | owner | the PR is accepted and up to date with `main` |
 | Finish: issues closed, comments, status | the worker who has the task | the PR is merged |
+
+**The log entry.** After ACCEPTED, add one entry at the end of `docs/agents/HISTORY.md` and commit it on the same branch: the date and task, the issues, the accepted commit, the check's last line, who built and who reviewed, and anything decided or left open. Every issue allows this file. The commit changes nothing else, so it needs no new review. If a rebase conflicts there, keep both entries.
 
 **Closing.** The PR description has one line `Closes #<n>` for each issue whose criteria are all met and checked by the reviewer, so the merge closes it. An issue with a criterion still open, such as an owner-run check, gets `Part of #<n>` and stays open. No issue is closed before its review says ACCEPTED and its PR is merged.
 
@@ -232,6 +236,8 @@ See what is ready: `python3 scripts/tasks.py`. Open the worker you want in the r
 > **Take over:** You are `<worker>`. Read `AGENTS.md` and `docs/agents/BLUEPRINT.md`, then take over `<work>` from `<previous worker>`. Their last report: `<paste it, or "none">`
 
 > **Review:** You are `<worker>`. Read `AGENTS.md` and `docs/agents/BLUEPRINT.md`, then review `<work>`. The author's report: `<paste it>`
+
+> **Accepted:** The review of `<work>` says ACCEPTED: `<paste it>`. Add the log entry as `docs/agents/BLUEPRINT.md` says, then tell me it is ready to push.
 
 > **Finish:** The PR for `<work>` is merged: #`<pr>`. Finish it as `docs/agents/BLUEPRINT.md` says.
 

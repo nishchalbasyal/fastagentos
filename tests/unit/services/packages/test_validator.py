@@ -57,6 +57,51 @@ def _refresh_checksums(package: Path) -> None:
     (package / "CHECKSUMS").write_text("".join(entries), encoding="utf-8")
 
 
+def _make_v1alpha2(package: Path, capabilities: str | None = "[frontend, react]") -> None:
+    manifest_path = package / "manifest.yaml"
+    manifest = manifest_path.read_text(encoding="utf-8")
+    manifest = manifest.replace(
+        "apiVersion: agentos/package/v1alpha1\n",
+        "apiVersion: agentos/package/v1alpha2\n",
+        1,
+    )
+    manifest = manifest.replace(
+        "role: frontend-developer\n",
+        "role: frontend-developer\n"
+        + (f"capabilities: {capabilities}\n" if capabilities is not None else ""),
+        1,
+    )
+    manifest = manifest.replace(
+        "  runtime: claude-agent-sdk\n",
+        "  runtimes: [claude-agent-sdk]\n",
+        1,
+    )
+    manifest_path.write_text(manifest, encoding="utf-8")
+
+    workflow_path = package / "workflows/implement-ui-task.yaml"
+    workflow = workflow_path.read_text(encoding="utf-8").replace(
+        "apiVersion: agentos/package/v1alpha1\n",
+        "apiVersion: agentos/package/v1alpha2\n",
+        1,
+    )
+    workflow = workflow.replace(
+        "description: Default sequence for implementing a user-interface task.\n",
+        "description: Default sequence for implementing a user-interface task.\n"
+        "applies_to: [frontend, accessibility]\n",
+        1,
+    )
+    workflow_path.write_text(workflow, encoding="utf-8")
+
+    agent_path = package / "agent.yaml"
+    agent = agent_path.read_text(encoding="utf-8").replace(
+        "workflows:\n  default: implement-ui-task\n",
+        "",
+        1,
+    )
+    agent_path.write_text(agent, encoding="utf-8")
+    _refresh_checksums(package)
+
+
 def test_reference_package_validates_and_digest_matches_checksums_bytes() -> None:
     validate_package = _package_api().validate_package
     package_path = _REPO_ROOT / "agent_templates" / "frontend-developer"
@@ -338,3 +383,68 @@ def test_email_in_contributors_is_allowed(tmp_path: Path) -> None:
     _refresh_checksums(package)
 
     package_api.validate_package(package, agentos_version="0.1.0")
+
+
+def test_v1alpha2_package_validates_capabilities_runtimes_and_optional_workflow(
+    tmp_path: Path,
+) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    _make_v1alpha2(package)
+
+    validated = package_api.validate_package(package, agentos_version="0.1.0")
+
+    assert validated.manifest["apiVersion"] == "agentos/package/v1alpha2"
+    assert validated.manifest["capabilities"] == ["frontend", "react"]
+    assert validated.manifest["compatibility"]["runtimes"] == ["claude-agent-sdk"]
+    assert validated.agent["workflows"]["default"] is None
+    assert validated.workflows["implement-ui-task"]["applies_to"] == [
+        "frontend",
+        "accessibility",
+    ]
+
+
+def test_v1alpha1_role_and_runtime_are_converted_to_v1alpha2_fields(
+    tmp_path: Path,
+) -> None:
+    validated = _package_api().validate_package(
+        _copy_reference_package(tmp_path),
+        agentos_version="0.1.0",
+    )
+
+    assert validated.manifest["capabilities"] == ["frontend-developer"]
+    assert validated.manifest["compatibility"]["runtimes"] == ["claude-agent-sdk"]
+    assert "runtime" not in validated.manifest["compatibility"]
+
+
+def test_v1alpha2_without_capabilities_is_rejected_with_reason(tmp_path: Path) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    _make_v1alpha2(package, capabilities=None)
+
+    with pytest.raises(
+        package_api.PackageValidationError,
+        match=re.escape("manifest.yaml: capabilities is required for v1alpha2"),
+    ):
+        package_api.validate_package(package, agentos_version="0.1.0")
+
+
+def test_v1alpha1_without_legacy_runtime_is_rejected(tmp_path: Path) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    manifest_path = package / "manifest.yaml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            "  runtime: claude-agent-sdk\n",
+            "",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(package)
+
+    with pytest.raises(
+        package_api.PackageValidationError,
+        match=re.escape("compatibility.runtime"),
+    ):
+        package_api.validate_package(package, agentos_version="0.1.0")

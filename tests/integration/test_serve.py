@@ -25,9 +25,8 @@ def _assert_health(response: httpx.Response, database: str) -> None:
     assert docker["state"] in _DOCKER_STATES
     assert set(docker) == {"state", "engine_name", "endpoint", "fix"}
     assert docker["fix"]
-    ready = database == "ok" and docker["state"] == "ready"
-    assert body["status"] == ("ok" if ready else "error")
-    assert response.status_code == (200 if ready else 503)
+    assert body["status"] == ("ok" if database == "ok" else "error")
+    assert response.status_code == (200 if database == "ok" else 503)
 
 
 def _get_health(port: int) -> tuple[httpx.Response, float]:

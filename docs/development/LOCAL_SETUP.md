@@ -44,7 +44,7 @@ curl -s http://127.0.0.1:58780/api/health    # includes database and Docker read
 
 `agentos serve` binds to `127.0.0.1` only and has no host option. If the database is down it still starts, and `/api/health` answers 503. Empty `AGENTOS_DATABASE_URL` and `AGENTOS_HOME` values in `.env` mean "not set": the database URL is built from the `POSTGRES_*` values and the home is `~/.agentos`.
 
-`agentos doctor` reports `ready`, `not installed`, `not running`, `starting`, or `Windows-containers mode`, along with the active Docker endpoint and a one-line fix. It exits 0 only when Docker Desktop is ready for Linux containers; unsupported engines and Windows-containers mode exit non-zero. `/api/health` includes the same report under `docker` and answers 503 when either PostgreSQL or Docker is not ready.
+`agentos doctor` reports `ready`, `not installed`, `not running`, `starting`, or `Windows-containers mode`, along with the active Docker endpoint and a one-line fix. It allows up to 10 seconds for Docker and exits 0 only when Docker Desktop is ready for Linux containers; unsupported engines and Windows-containers mode exit non-zero. `/api/health` probes PostgreSQL and Docker concurrently, allows up to 2 seconds for Docker, and includes its report under `docker`. Its status and HTTP code depend only on PostgreSQL: Docker readiness does not cause a 503.
 
 ## Checks
 

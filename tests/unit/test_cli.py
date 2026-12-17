@@ -63,7 +63,8 @@ def test_serve_with_malformed_database_url_exits_2_without_traceback(
 def test_doctor_prints_readiness_and_exits_nonzero_when_not_ready(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    async def _readiness() -> DockerReadiness:
+    async def _readiness(*, timeout_s: float) -> DockerReadiness:
+        assert timeout_s == 10
         return DockerReadiness(
             state=DockerState.NOT_RUNNING,
             engine_name=None,
@@ -81,7 +82,8 @@ def test_doctor_prints_readiness_and_exits_nonzero_when_not_ready(
 def test_doctor_exits_zero_when_docker_is_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def _readiness() -> DockerReadiness:
+    async def _readiness(*, timeout_s: float) -> DockerReadiness:
+        assert timeout_s == 10
         return DockerReadiness(
             state=DockerState.READY,
             engine_name="Docker Desktop",

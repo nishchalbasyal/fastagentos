@@ -76,7 +76,8 @@ _FIXES = {
     ),
     DockerState.WINDOWS_CONTAINERS: "Switch Docker Desktop to Linux containers mode.",
 }
-_PROBE_TIMEOUT_SECONDS = 1.0
+_TIMEOUT_FIX = "Docker did not answer in time; retry, or check that Docker Desktop is running."
+_INVALID_INFO_FIX = "Docker returned invalid server information; check Docker Desktop and retry."
 _STARTING_MESSAGES = (
     "docker desktop is starting",
     "docker daemon is starting",
@@ -91,13 +92,15 @@ def _failure(message: str, *, endpoint: str | None = None) -> DockerReadiness:
         state = DockerState.NOT_RUNNING
     return DockerReadiness(
         state=state,
-        engine_name="Docker Desktop" if endpoint else None,
+        engine_name=None,
         endpoint=endpoint,
         fix=_FIXES[state],
     )
 
 
-async def get_docker_readiness(probe: _DockerProbe | None = None) -> DockerReadiness:
+async def get_docker_readiness(
+    probe: _DockerProbe | None = None, *, timeout_s: float = 2.0
+) -> DockerReadiness:
     """Report Docker Desktop readiness using the active Docker CLI context.
 
     Only explicit Docker CLI error messages containing a starting phrase produce
@@ -107,7 +110,7 @@ async def get_docker_readiness(probe: _DockerProbe | None = None) -> DockerReadi
     docker_probe = probe or _SubprocessDockerProbe()
     endpoint: str | None = None
     try:
-        async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS):
+        async with asyncio.timeout(timeout_s):
             context = await docker_probe.run(
                 "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
             )
@@ -120,7 +123,15 @@ async def get_docker_readiness(probe: _DockerProbe | None = None) -> DockerReadi
             info_result = await docker_probe.run("info", "--format", "{{json .}}")
             if info_result.returncode != 0:
                 return _failure(info_result.stderr.decode(errors="replace"), endpoint=endpoint)
-            info = json.loads(info_result.stdout)
+            try:
+                info = json.loads(info_result.stdout)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return DockerReadiness(
+                    state=DockerState.NOT_RUNNING,
+                    engine_name=None,
+                    endpoint=endpoint,
+                    fix=_INVALID_INFO_FIX,
+                )
     except FileNotFoundError:
         return DockerReadiness(
             state=DockerState.NOT_INSTALLED,
@@ -129,10 +140,27 @@ async def get_docker_readiness(probe: _DockerProbe | None = None) -> DockerReadi
             fix=_FIXES[DockerState.NOT_INSTALLED],
         )
     except TimeoutError:
-        return _failure("Docker CLI probe timed out.", endpoint=endpoint)
+        return DockerReadiness(
+            state=DockerState.NOT_RUNNING,
+            engine_name=None,
+            endpoint=endpoint,
+            fix=_TIMEOUT_FIX,
+        )
+    except OSError:
+        return DockerReadiness(
+            state=DockerState.NOT_RUNNING,
+            engine_name=None,
+            endpoint=endpoint,
+            fix="Docker could not be accessed; check Docker Desktop permissions and retry.",
+        )
 
     if not isinstance(info, dict):
-        raise ValueError("Docker CLI returned unexpected server information.")
+        return DockerReadiness(
+            state=DockerState.NOT_RUNNING,
+            engine_name=None,
+            endpoint=endpoint,
+            fix=_INVALID_INFO_FIX,
+        )
     operating_system = info.get("OperatingSystem")
     os_type = info.get("OSType")
     if not isinstance(operating_system, str):

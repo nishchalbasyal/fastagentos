@@ -39,7 +39,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 async def _doctor() -> int:
-    readiness: DockerReadiness = await get_docker_readiness()
+    readiness: DockerReadiness = await get_docker_readiness(timeout_s=10)
     print(f"Docker readiness: {readiness.state.value}")
     print(f"Engine: {readiness.engine_name or 'unavailable'}")
     print(f"Endpoint: {readiness.endpoint or 'unavailable'}")

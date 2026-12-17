@@ -192,3 +192,20 @@ def test_fake_runtime_can_stand_in_for_a_named_runtime() -> None:
     )
 
     assert (runtime.provider_id, runtime.runtime_id) == ("anthropic", "claude-agent-sdk")
+
+
+@pytest.mark.parametrize(
+    "update",
+    [{"runtime": "claude-agent-sdk"}, {"provider": "anthropic"}],
+    ids=["other-runtime", "other-provider"],
+)
+async def test_fake_runtime_refuses_a_request_for_another_runtime_or_provider(
+    tmp_path: Path, update: dict[str, str]
+) -> None:
+    runtime = FakeRuntime([RuntimeResult(status="completed")])
+    request = _request(tmp_path).model_copy(update=update)
+
+    with pytest.raises(ValueError, match=r"runtime|provider"):
+        await _collect(runtime, request)
+
+    assert runtime.requests == []

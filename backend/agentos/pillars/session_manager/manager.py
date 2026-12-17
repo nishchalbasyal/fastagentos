@@ -268,6 +268,7 @@ class SessionManager:
         self, session_id: uuid.UUID, spec: SessionSpec, state: _RunState
     ) -> SessionResult:
         state.started = True
+        session_dir = self._sessions_root / "sessions" / str(session_id)
         request = RuntimeRequest(
             prompt=spec.prompt,
             system_prompt=spec.system_prompt,
@@ -277,8 +278,8 @@ class SessionManager:
             max_budget_usd=spec.budget_usd,
             provider=self._runtime.provider_id,
             runtime=self._runtime.runtime_id,
-            state_dir=self._sessions_root / "sessions" / str(session_id) / self._runtime.runtime_id,
-            cwd=self._sessions_root / "sessions" / str(session_id),
+            state_dir=session_dir / self._runtime.runtime_id,
+            cwd=session_dir,
             resume_ref=None,
         )
         try:

@@ -42,10 +42,10 @@ class ClaudeRuntime:
         self._sessions_root.chmod(0o700)
 
         cwd = request.cwd.resolve()
-        config_dir = request.state_dir.resolve()
+        state_dir = request.state_dir.resolve()
         if cwd.parent != self._sessions_root or cwd.name in {"", ".", ".."}:
             raise ValueError("request cwd must be one direct child of the sessions root")
-        if config_dir != cwd / self.runtime_id:
+        if state_dir != cwd / self.runtime_id:
             raise ValueError("request state_dir must be the cwd's folder named by the runtime id")
         if request.cwd.is_symlink() or request.state_dir.is_symlink():
             raise ValueError("session directories must not be symlinks")
@@ -56,10 +56,10 @@ class ClaudeRuntime:
         if any(path.is_file() or path.is_symlink() for path in cwd.rglob("*")):
             raise ValueError("request cwd must not contain existing files")
         cwd.chmod(0o700)
-        config_dir.mkdir(mode=0o700, exist_ok=True)
-        if config_dir.is_symlink() or not config_dir.is_dir():
+        state_dir.mkdir(mode=0o700, exist_ok=True)
+        if state_dir.is_symlink() or not state_dir.is_dir():
             raise ValueError("request state_dir must be a directory")
-        config_dir.chmod(0o700)
+        state_dir.chmod(0o700)
 
         options = ClaudeAgentOptions(
             tools=[],
@@ -67,7 +67,7 @@ class ClaudeRuntime:
             mcp_servers={},
             strict_mcp_config=True,
             env={
-                "CLAUDE_CONFIG_DIR": str(config_dir),
+                "CLAUDE_CONFIG_DIR": str(state_dir),
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             },
             cwd=cwd,

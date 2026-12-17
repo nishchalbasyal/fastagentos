@@ -53,6 +53,13 @@ class FakeRuntime:
         self.cancelled = False
 
     async def run(self, request: RuntimeRequest) -> AsyncIterator[RuntimeEvent]:
+        # Like a real runtime, refuse a request addressed to another runtime or provider.
+        if request.runtime != self.runtime_id:
+            raise ValueError(f"request is for runtime {request.runtime!r}, not {self.runtime_id}")
+        if request.provider != self.provider_id:
+            raise ValueError(
+                f"request is for provider {request.provider!r}, not {self.provider_id}"
+            )
         self.requests.append(request)
         try:
             for step in self._script:

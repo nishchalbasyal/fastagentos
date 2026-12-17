@@ -294,7 +294,7 @@ Class **P**.
 | `agent_instance_id` | uuid | yes | FK → agent_instances ON DELETE SET NULL; required when `role = 'worker'` (CHECK) |
 | `role` | text | no | CHECK in `master, feedback_review, feedback_check, worker` |
 | `status` | text | no | CHECK in `starting, active, interrupted, completed, failed, timed_out, budget_exhausted, abandoned` |
-| `provider` | text | no | the Model provider id, for example `anthropic` (ADR 0014; migration 0007 backfilled older rows as `anthropic`) |
+| `provider` | text | no | the Model provider id, for example `anthropic` (ADR 0014; migration 0007 backfilled older rows as `anthropic`). Deliberately no CHECK: the set grows with each provider and runtime, and tests use `fake` |
 | `runtime` | text | no | the Agent runtime id, for example `claude-agent-sdk` (backfilled likewise) |
 | `runtime_session_ref` | text | yes | the runtime's own opaque session reference (was `sdk_session_id` before migration 0007) |
 | `resume_ref` | text | yes | the `runtime_session_ref` this Session resumed from; unused until M2.10 |

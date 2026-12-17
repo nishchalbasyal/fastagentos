@@ -1,6 +1,6 @@
-# AgentOS Agent Package Specification — `agentos/package/v1alpha1`
+# AgentOS Agent Package Specification — `agentos/package/v1alpha2`
 
-- **Status:** draft specification (Phase 1, 2026-12-14). The reference example [`agent_templates/frontend-developer/`](../agent_templates/frontend-developer/manifest.yaml) exists. Its checksums and YAML are verified by `scripts/verify-foundation.sh`. Package **tooling** (validate, install, export) is not implemented: install from file arrives in Phase 2 (the reference package, M2.3; more roles, M2.12), and the full install/export/Hub flow in Phase 4.
+- **Status:** v1alpha2 is the current package format. The validator and local installer accept v1alpha2 and retain v1alpha1 compatibility. The v1alpha1 example [`agent_templates/frontend-developer/`](../agent_templates/frontend-developer/manifest.yaml) remains unchanged; [`agent_templates/frontend-developer-v1alpha2/`](../agent_templates/frontend-developer-v1alpha2/manifest.yaml) demonstrates v1alpha2. Export and Hub flows remain planned.
 - **Decision record:** [ADR 0007](decisions/0007-agent-package-format.md).
 
 ## 1. Principles
@@ -31,18 +31,20 @@
 
 | Field | Type | Required | Rules |
 |---|---|---|---|
-| `apiVersion` | string | yes | `agentos/package/v1alpha1` |
+| `apiVersion` | string | yes | `agentos/package/v1alpha1` or `agentos/package/v1alpha2` |
 | `kind` | string | yes | `AgentPackage` |
 | `id` | string | yes | `<namespace>/<name>`. Lowercase `[a-z0-9-]`, each part 2–64 characters. The namespace is the publisher on the Hub. Built-ins use `agentos`. |
 | `name` | string | yes | display name, ≤ 80 characters |
 | `version` | string | yes | SemVer 2.0.0. Immutable once published. |
-| `role` | string | yes | role slug the agent fills, e.g. `frontend-developer` |
+| `role` | string | yes | grouping key and human-readable label, e.g. `frontend-developer`; v1alpha1 also uses it as the legacy capability |
+| `capabilities` | list[string] | v1alpha2 | required list of Capability tags. Tags outside the curated vocabulary are accepted with a warning. |
 | `description` | string | yes | ≤ 1000 characters |
 | `keywords` | list[string] | no | ≤ 20; used for Hub search |
 | `license` | string | yes | SPDX identifier, e.g. `Apache-2.0`; must match `LICENSE` |
 | `contributors` | list | yes | each `{name, role: author or contributor, handle?}`. No email addresses in v1alpha1. |
 | `compatibility.agentos` | string | yes | SemVer range of AgentOS versions |
-| `compatibility.runtime` | string | yes | `claude-agent-sdk` (the only runtime in v1) |
+| `compatibility.runtime` | string | v1alpha1 | `claude-agent-sdk`; converted to a one-item `compatibility.runtimes` list when loaded |
+| `compatibility.runtimes` | list[string] | v1alpha2 | required list of Agent runtimes, currently `claude-agent-sdk` |
 | `compatibility.runtime_version` | string | no | SemVer range |
 | `compatibility.container_platforms` | list | no | e.g. `linux/arm64`, `linux/amd64` |
 | `contents` | map | yes | paths of `agent`, `permissions`, `instructions[]`, `skills[]`, `workflows[]`, `evaluations[]`, `changelog`, `license_file`. Every listed item must exist; unlisted files other than `CHECKSUMS` and fixtures are rejected. |
@@ -63,7 +65,7 @@ Deliberately **not** in the manifest:
 | `resources` | map | yes | `cpu`, `memory_mb`, `disk_mb`, `gpu` (`none`, `optional` or `required`; default `none`), `timeout_s`. These are defaults; local policy caps them. |
 | `limits` | map | yes | `max_turns`, `default_budget_usd` |
 | `skills` | list[string] | no | names under `skills/` |
-| `workflows.default` | string | no | a workflow name |
+| `workflows.default` | string | v1alpha1: yes; v1alpha2: no | a workflow name |
 
 ## 5. `permissions.yaml`
 
@@ -93,7 +95,7 @@ Each skill lives in `skills/<name>/SKILL.md` and uses the Agent Skills format: Y
 
 ## 8. Workflows
 
-A workflow is `workflows/<name>.yaml` with `apiVersion`, `kind: Workflow`, `name` and `description`, plus an ordered list of `steps`. Each step has these fields:
+A workflow is `workflows/<name>.yaml` with `apiVersion`, `kind: Workflow`, `name` and `description`, plus an ordered list of `steps`. In v1alpha2, optional `applies_to` lists the capabilities or task kinds the workflow fits. Each step has these fields:
 - `id`: required;
 - `instruction`: required;
 - `report_progress`: bool. When true, the agent calls `report_progress` after the step, which supports checkpoint and resume;
@@ -142,8 +144,8 @@ Size limits for v1alpha1: archive ≤ 10 MiB, ≤ 500 files, each file ≤ 2 MiB
 ## 13. Compatibility
 
 - `compatibility.agentos` must include the running AgentOS version, or the install is refused with the range shown.
-- `compatibility.runtime` must be a runtime AgentOS supports.
-- `apiVersion` must be one this AgentOS understands. `v1alpha1` may change incompatibly before `v1`. Every change gets a migration note in this document.
+- `compatibility.runtime` (v1alpha1) or every entry in `compatibility.runtimes` (v1alpha2) must name a runtime AgentOS supports.
+- `apiVersion` must be one this AgentOS understands. v1alpha1 remains accepted and is normalized during validation: `role` becomes the sole `capabilities` entry, and `compatibility.runtime` becomes a one-item `compatibility.runtimes` list. v1alpha2 requires `capabilities` and `compatibility.runtimes`; its `role` is a label/grouping key. Unknown capability tags are accepted with a warning. Every format change gets a migration note in this document.
 
 ## 14. Verification status
 
@@ -184,20 +186,20 @@ Export builds a package from one `agent_versions` row using the allowlist in [AG
 
 ## 19. Reference example
 
-[`agent_templates/frontend-developer/`](../agent_templates/frontend-developer/manifest.yaml): a complete v1alpha1 package with one skill, one workflow, one benchmark with a fixture, permissions, a changelog, a license and checksums. The benchmark has not been run yet; the runner image and evaluation pipeline arrive in Phase 2.
+[`agent_templates/frontend-developer/`](../agent_templates/frontend-developer/manifest.yaml) is the v1alpha1 compatibility example, with one skill, one workflow, one benchmark with a fixture, permissions, a changelog, a license and checksums. [`agent_templates/frontend-developer-v1alpha2/`](../agent_templates/frontend-developer-v1alpha2/manifest.yaml) demonstrates required capabilities and runtimes, an optional agent default workflow and workflow `applies_to`.
 
-## 20. Migration note: v1alpha2 (accepted, not yet implemented)
+## 20. Migration note: v1alpha2 and v1alpha1 compatibility
 
-[ADR 0016](decisions/0016-capability-based-workforce.md) accepts `agentos/package/v1alpha2`. Validation and the reference package move to it in milestone M2.5.1. Until then, this document describes v1alpha1, which is what the code accepts.
+[ADR 0016](decisions/0016-capability-based-workforce.md) accepts `agentos/package/v1alpha2`. The package validator and installer support both versions. v1alpha1 input remains unchanged and is normalized at validation time: its role is the only capability and its runtime becomes a one-item runtimes list.
 
 Changes from v1alpha1:
 
 | Field | v1alpha1 | v1alpha2 |
 |---|---|---|
-| `capabilities` | absent | required list of **Capability** tags from the AgentOS vocabulary. An unknown tag is accepted with a warning. |
-| `compatibility.runtime` | one string, `claude-agent-sdk` | replaced by `compatibility.runtimes`: a list of **Agent runtimes** ([ADR 0014](decisions/0014-model-providers-and-agent-runtimes.md)) |
-| `workflows.default` | required | optional |
+| `capabilities` | absent; normalized to `[role]` | required list of **Capability** tags from the AgentOS vocabulary. An unknown tag is accepted with a warning. |
+| `compatibility.runtime` | required `claude-agent-sdk`; normalized to `[runtime]` | required list of **Agent runtimes** ([ADR 0014](decisions/0014-model-providers-and-agent-runtimes.md)) |
+| agent `workflows.default` | required | optional |
 | workflow `applies_to` | absent | optional list of capabilities or task kinds the workflow fits |
-| `role` | the matching key | a human-readable label and grouping key; matching uses capabilities |
+| `role` | the sole legacy capability | a human-readable label and grouping key; matching uses capabilities |
 
-Reading v1alpha1 packages: the role is read as the only capability, and `compatibility.runtime` as a one-item `compatibility.runtimes`. Capabilities (what a Specialist can do) never grant tool permissions (what a Session may do). Those stay in `permissions.yaml`.
+Capabilities (what a Specialist can do) never grant tool permissions (what a Session may do). Those stay in `permissions.yaml`.

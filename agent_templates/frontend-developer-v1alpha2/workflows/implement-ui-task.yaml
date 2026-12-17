@@ -1,0 +1,18 @@
+apiVersion: agentos/package/v1alpha2
+kind: Workflow
+name: implement-ui-task
+description: Default sequence for implementing a user-interface task.
+applies_to: [frontend, accessibility]
+steps:
+  - id: understand
+    instruction: Read the task, acceptance criteria and the code it touches.
+    report_progress: true
+  - id: implement
+    instruction: Make the focused changes within the granted paths.
+    report_progress: true
+  - id: verify
+    instruction: Run the project's type check, lint and tests.
+    checks: [typecheck, lint, test]
+    report_progress: true
+  - id: summarise
+    instruction: Report what changed, how it was verified and anything left open.

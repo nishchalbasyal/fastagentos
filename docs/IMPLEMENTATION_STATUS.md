@@ -617,4 +617,5 @@ ADR 0014 point 3, backward compatible, no second runtime adapter:
 - `AGENT_LIFECYCLE.md` and `CORE_PILLARS.md` were edited (field rename only), outside the ticket's listed docs.
 
 Verification: `scripts/check.sh` with an isolated test stack (`AGENTOS_TEST_COMPOSE_PROJECT=agentos-test-t01`, `AGENTOS_TEST_DB_PORT=55471`); results in the PR description. The opt-in real-call test (`tests/integration/test_claude_runtime.py`) was updated to the new names but not run; the owner runs it.
+- #59: Agent package validation and local installation accept v1alpha2 and remain compatible with v1alpha1.
 

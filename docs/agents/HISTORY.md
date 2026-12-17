@@ -122,3 +122,9 @@
 - #62 = 22f1d4b: full check 774 passed, 2 skipped. Not independently reviewed, not pushed.
 - Known gap: packages without a default workflow install but cannot run a Task (`worker_spec`); assigned to #64.
 - OpenCode joins as a worker. `BLUEPRINT.md` holds the plan for 17–19 December; the reviewing worker closes issues in that time.
+
+## 2026-12-17: any worker can take any issue
+
+- Owner decision: work is assigned by issue number, and no issue belongs to a worker. `BLUEPRINT.md` is now permanent: a tour of the codebase, then how to build, take over and review any issue. `AGENTS.md` sends every new agent there first.
+- The 17–19 December plan table, with its fixed workers, is removed. Blockers on GitHub give the order; the task notes moved to `prompts/issues/<number>.md`.
+- Unchanged: the owner pushes and merges, and reviewers close issues until 19 December.

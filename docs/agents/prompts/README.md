@@ -1,12 +1,19 @@
-# Worker prompts
+# Prompts and issue notes
 
-How to send one: open the file, copy all of it, and paste it into the worker named by its folder. When the worker replies, paste the reply into a Claude session so Claude can review it.
+Any worker can get any issue, so the task itself is the GitHub issue, and [BLUEPRINT.md](../BLUEPRINT.md) says how to do it.
 
-Claude (as controller) writes every new prompt here, in `codex/` or `copilot/` (or at this level when either worker may take it), and updates this table.
+## Issue notes: `issues/<number>.md`
 
-**17–19 December 2026:** no new prompts are written here. Workers take their tasks from [BLUEPRINT.md](../BLUEPRINT.md).
+One optional file per issue, for whoever works on it. Write one only when the issue is not enough: a known trap, a decision made after the issue was written, the state of unfinished work, or a fix round. Most issues have none.
 
-## Current
+- Write it for any worker: name the issue, files and commits, not a tool.
+- Keep the issue's text in the issue; the file holds only what is extra.
+- The controller writes it (Claude, or whoever the owner names). A worker proposes a note in their report.
+- The repository is public: no keys, `.env` contents or personal data.
+
+## Worker prompts before 17 December 2026 (history)
+
+The folders `codex/` and `copilot/` hold the prompts sent to one named worker. All are done; new prompts do not go there.
 
 | Prompt | Worker / where it works | Issues | State |
 |---|---|---|---|
@@ -23,14 +30,7 @@ Claude (as controller) writes every new prompt here, in `codex/` or `copilot/` (
 | `codex/codex-9-fix-commit-m2.3-plan.md` | Codex, new chat; commits in `agentos-m2.3` | #9 | Done in 5b18648; accepted. #9 closed. |
 | `codex/codex-9-revise-m2.3-plan.md` | Codex, in `AI System` | #9 | Done on 2026-12-16 (fixes 1–20 applied to the draft); reviewed, corrections in the prompt above. |
 
-## Later
-
-Send only after Claude confirms the milestone's plan is committed on its branch:
-
-| Prompt | Worker / where it works | Issues |
-|---|---|---|
-| `codex/codex-m2.3-implement.LATER.md` | Codex, `agentos-m2.3` | #10–#20 (**ready now**: the M2.3 plan is committed, 5b18648) |
-| `copilot/copilot-m2.4-implement.LATER.md` | Copilot, `agentos-m2.4` | #22–#29 (**ready now**: the M2.4 plan is committed, 9fd127d) |
+The two build prompts named `.LATER.md` are also done: `codex/codex-m2.3-implement.LATER.md` (#10–#20) and `copilot/copilot-m2.4-implement.LATER.md` (#22–#29), both merged into `main`.
 
 ## Old prompts
 

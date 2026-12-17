@@ -160,7 +160,7 @@ def make_runtime_result(**changes: object) -> RuntimeResult:
         "output_tokens": 7,
         "cache_read_tokens": 3,
         "cache_write_tokens": 2,
-        "sdk_session_id": "sdk-session-result",
+        "runtime_session_ref": "sdk-session-result",
     }
     values.update(changes)
     return RuntimeResult.model_validate(values)
@@ -191,6 +191,8 @@ async def insert_session(
                 output_tokens=0,
                 cache_read_tokens=0,
                 cache_write_tokens=0,
+                provider="fake",
+                runtime="fake",
             )
         )
     return session_id
@@ -231,8 +233,8 @@ async def test_start_and_wait_complete_and_emit_events(
     assert request.prompt == "fix it"
     assert request.system_prompt == "follow the task"
     assert request.cwd == tmp_path / "sessions" / str(handle.session_id)
-    assert request.config_dir == request.cwd / "claude"
-    assert request.resume_sdk_session_id is None
+    assert request.state_dir == request.cwd / "fake"
+    assert request.resume_ref is None
     assert [event.type for event in await bus.replay()] == [
         "session.started",
         "session.completed",
@@ -447,7 +449,7 @@ async def test_checkpoint_persists_progress_and_increments_sequence(
     assert [row.seq for row in rows] == [1, 2]
     assert [row.id for row in rows] == [first_id, second_id]
     assert rows[0].reason == "progress"
-    assert rows[0].sdk_session_id == "sdk-session-result"
+    assert rows[0].runtime_session_ref == "sdk-session-result"
     assert rows[0].transcript_ref == "transcript.jsonl"
     assert rows[0].progress == {
         "steps_done": [],
@@ -815,12 +817,12 @@ async def test_second_interrupt_records_nothing(
     assert completed_events == 0
 
 
-async def test_sdk_session_id_from_result_is_stored(
+async def test_runtime_session_ref_from_result_is_stored(
     session_factory: SessionFactory, bus: EventBus, tmp_path: Path
 ) -> None:
     project_id = await make_project(session_factory)
     manager = SessionManager(
-        FakeRuntime([make_runtime_result(sdk_session_id="sdk-new-session-id")]),
+        FakeRuntime([make_runtime_result(runtime_session_ref="sdk-new-session-id")]),
         session_factory,
         bus,
         tmp_path,
@@ -831,7 +833,7 @@ async def test_sdk_session_id_from_result_is_stored(
     async with session_factory() as session:
         row = await session.get(SessionRow, handle.session_id)
     assert row is not None
-    assert row.sdk_session_id == "sdk-new-session-id"
+    assert row.runtime_session_ref == "sdk-new-session-id"
 
 
 async def test_session_becomes_active_while_its_run_is_in_progress(
@@ -873,3 +875,46 @@ async def test_started_and_checkpointed_events_carry_session_id_and_role(
         "checkpoint_id": str(checkpoint_id),
         "reason": "progress",
     }
+
+
+async def test_a_session_records_the_provider_and_runtime_that_ran_it(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = FakeRuntime(
+        [make_runtime_result(runtime_session_ref="claude-session-7")],
+        provider_id="anthropic",
+        runtime_id="claude-agent-sdk",
+    )
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+
+    handle = await manager.start(make_spec(project_id))
+    result = await manager.wait(handle.session_id)
+    view = await manager.session_view(handle.session_id)
+
+    request = runtime.requests[0]
+    assert (request.provider, request.runtime) == ("anthropic", "claude-agent-sdk")
+    assert request.state_dir == tmp_path / "sessions" / str(handle.session_id) / "claude-agent-sdk"
+    assert (result.provider, result.runtime) == ("anthropic", "claude-agent-sdk")
+    assert result.runtime_session_ref == "claude-session-7"
+    assert (view.provider, view.runtime) == ("anthropic", "claude-agent-sdk")
+    assert view.runtime_session_ref == "claude-session-7"
+
+
+async def test_an_interrupted_session_still_names_its_provider_and_runtime(
+    session_factory: SessionFactory, bus: EventBus, tmp_path: Path
+) -> None:
+    project_id = await make_project(session_factory)
+    runtime = FakeRuntime([Hang()], provider_id="anthropic", runtime_id="claude-agent-sdk")
+    manager = SessionManager(runtime, session_factory, bus, tmp_path)
+    handle = await manager.start(make_spec(project_id))
+    await runtime.hanging.wait()
+
+    await manager.interrupt(handle.session_id, "user_requested")
+    result = await manager.wait(handle.session_id)
+    view = await manager.session_view(handle.session_id)
+
+    assert result.status == "interrupted"
+    assert (result.provider, result.runtime) == ("anthropic", "claude-agent-sdk")
+    assert (view.provider, view.runtime) == ("anthropic", "claude-agent-sdk")
+    assert view.runtime_session_ref is None

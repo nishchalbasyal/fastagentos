@@ -11,8 +11,11 @@ type RuntimeStatus = Literal["completed", "failed", "budget_exhausted", "max_tur
 
 
 class RuntimeRequest(BaseModel, frozen=True):
-    """One model run: the prompt, its limits and the folders it may use.
+    """One model run: the prompt, its limits and the folders it may use (ADR 0014).
 
+    `provider` and `runtime` name the Model provider and Agent runtime that must run it.
+    `state_dir` is the runtime's private folder inside `cwd`; `resume_ref` is the opaque
+    reference a runtime returned as `runtime_session_ref`, for resuming (M2.10).
     `max_budget_usd` is the Session's Cost limit, stored as `sessions.budget_usd`.
     """
 
@@ -22,9 +25,11 @@ class RuntimeRequest(BaseModel, frozen=True):
     output_schema: dict[str, JsonValue] | None = None
     max_turns: int = Field(gt=0)
     max_budget_usd: Decimal = Field(gt=0)
-    config_dir: Path
+    provider: str = Field(min_length=1)
+    runtime: str = Field(min_length=1)
+    state_dir: Path
     cwd: Path
-    resume_sdk_session_id: str | None = None
+    resume_ref: str | None = None
 
 
 class TextDelta(BaseModel, frozen=True):
@@ -49,8 +54,9 @@ class UsageUpdate(BaseModel, frozen=True):
 class RuntimeResult(BaseModel, frozen=True):
     """The one final event of a run, with cumulative cost, turns and token counts.
 
-    `cost_usd` is what the run spent, stored as `sessions.spent_usd`. `error_kind` is an
-    exception class name or a fixed code, never an error message.
+    `cost_usd` is what the run spent, stored as `sessions.spent_usd`. `runtime_session_ref`
+    is the runtime's own opaque id for the run (for the Claude Agent SDK, its session id).
+    `error_kind` is an exception class name or a fixed code, never an error message.
     """
 
     kind: Literal["result"] = "result"
@@ -59,7 +65,7 @@ class RuntimeResult(BaseModel, frozen=True):
     structured_output: dict[str, JsonValue] | None = None
     cost_usd: Decimal = Field(default=Decimal(0), ge=0)
     turns: int = Field(default=0, ge=0)
-    sdk_session_id: str | None = None
+    runtime_session_ref: str | None = None
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     cache_read_tokens: int = Field(default=0, ge=0)

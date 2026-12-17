@@ -195,7 +195,7 @@ class SessionManager(Protocol):
 ```
 
 **A checkpoint** records:
-- the `sdk_session_id` and transcript position;
+- the `runtime_session_ref` (the runtime's own session reference) and transcript position;
 - the `snapshot_commit` (via `RepoManager.snapshot`);
 - the `progress` the agent reported through the gateway's `report_progress` (completed steps, next step);
 - the cumulative cost and turns;

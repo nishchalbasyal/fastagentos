@@ -65,7 +65,9 @@ def _request(root: Path, session_id: str = "session-a") -> RuntimeRequest:
         output_schema={"type": "object", "properties": {"steps": {"type": "array"}}},
         max_turns=3,
         max_budget_usd=Decimal("0.10"),
-        config_dir=cwd / "claude",
+        provider="anthropic",
+        runtime="claude-agent-sdk",
+        state_dir=cwd / "claude-agent-sdk",
         cwd=cwd,
     )
 
@@ -143,7 +145,7 @@ async def test_claude_runtime_maps_sdk_stream_and_result(
         structured_output={"steps": ["a"]},
         cost_usd=Decimal("0.012"),
         turns=2,
-        sdk_session_id="sdk-session-a",
+        runtime_session_ref="sdk-session-a",
         input_tokens=100,
         output_tokens=20,
         cache_read_tokens=5,
@@ -165,12 +167,12 @@ async def test_host_options_disable_tools_and_setting_sources(
     assert options.setting_sources == []
     assert options.mcp_servers == {}
     assert options.strict_mcp_config is True
-    assert options.env["CLAUDE_CONFIG_DIR"] == str(request.config_dir)
+    assert options.env["CLAUDE_CONFIG_DIR"] == str(request.state_dir)
     assert options.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
     assert options.cwd == request.cwd
     assert options.cwd != Path.cwd()
     assert request.cwd.is_dir()
-    assert list(request.cwd.iterdir()) == [request.config_dir]
+    assert list(request.cwd.iterdir()) == [request.state_dir]
     assert stat.S_IMODE(request.cwd.stat().st_mode) == 0o700
     assert stat.S_IMODE((tmp_path / "sessions").stat().st_mode) == 0o700
 
@@ -207,8 +209,8 @@ async def test_sessions_get_distinct_config_dirs(
     second_config_dir = Path(second.env["CLAUDE_CONFIG_DIR"])
     assert first_config_dir != second_config_dir
     assert first.cwd != second.cwd
-    assert first_config_dir == tmp_path / "sessions" / "session-a" / "claude"
-    assert second_config_dir == tmp_path / "sessions" / "session-b" / "claude"
+    assert first_config_dir == tmp_path / "sessions" / "session-a" / "claude-agent-sdk"
+    assert second_config_dir == tmp_path / "sessions" / "session-b" / "claude-agent-sdk"
 
 
 @pytest.mark.parametrize(
@@ -298,7 +300,9 @@ async def test_runtime_accepts_session_manager_layout(
         output_schema={"type": "object"},
         max_turns=3,
         max_budget_usd=Decimal("0.10"),
-        config_dir=tmp_path / "s1" / "claude",
+        provider="anthropic",
+        runtime="claude-agent-sdk",
+        state_dir=tmp_path / "s1" / "claude-agent-sdk",
         cwd=tmp_path / "s1",
     )
     with pytest.raises(ValueError):
@@ -325,9 +329,46 @@ async def test_runtime_rejects_resume_until_m2_10(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = _mock_query(monkeypatch, [_result()])
-    request = _request(tmp_path).model_copy(update={"resume_sdk_session_id": "sdk-previous"})
+    request = _request(tmp_path).model_copy(update={"resume_ref": "sdk-previous"})
 
     with pytest.raises(ValueError, match="resume"):
         await _collect(ClaudeRuntime(tmp_path), request)
+
+    assert calls == []
+
+
+def test_claude_runtime_declares_its_provider_and_runtime_ids(tmp_path: Path) -> None:
+    runtime = ClaudeRuntime(tmp_path)
+
+    assert runtime.provider_id == "anthropic"
+    assert runtime.runtime_id == "claude-agent-sdk"
+
+
+@pytest.mark.parametrize(
+    "update",
+    [{"runtime": "codex-app-server"}, {"provider": "openai"}],
+    ids=["other-runtime", "other-provider"],
+)
+async def test_runtime_refuses_a_request_for_another_runtime_or_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, update: dict[str, str]
+) -> None:
+    calls = _mock_query(monkeypatch, [_result()])
+    request = _request(tmp_path).model_copy(update=update)
+
+    with pytest.raises(ValueError, match=r"runtime|provider"):
+        await _collect(ClaudeRuntime(tmp_path), request)
+
+    assert calls == []
+
+
+async def test_runtime_requires_the_state_dir_named_by_its_runtime_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _mock_query(monkeypatch, [_result()])
+    request = _request(tmp_path)
+    legacy = request.model_copy(update={"state_dir": request.cwd / "claude"})
+
+    with pytest.raises(ValueError, match="state_dir"):
+        await _collect(ClaudeRuntime(tmp_path), legacy)
 
     assert calls == []

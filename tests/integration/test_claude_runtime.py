@@ -34,7 +34,9 @@ async def test_real_structured_output_within_budget(tmp_path: Path) -> None:
         output_schema=schema,
         max_turns=3,
         max_budget_usd=Decimal("0.10"),
-        config_dir=cwd / "claude",
+        provider="anthropic",
+        runtime="claude-agent-sdk",
+        state_dir=cwd / "claude-agent-sdk",
         cwd=cwd,
     )
     started = time.perf_counter()

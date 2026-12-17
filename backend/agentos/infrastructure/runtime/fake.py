@@ -30,15 +30,24 @@ class FakeRuntime:
     `Raise(error)` for a runtime that fails, or with `Hang()` for a run that never finishes.
     `requests` records every request; `hanging` is set once a run reaches `Hang()`, so a test
     can interrupt it at a known point; `cancelled` turns true once a consumer stops a run.
+    Its provider and runtime ids are `fake` unless a test names the runtime it stands in for.
     """
 
-    def __init__(self, script: Sequence[ScriptStep]) -> None:
+    def __init__(
+        self,
+        script: Sequence[ScriptStep],
+        *,
+        provider_id: str = "fake",
+        runtime_id: str = "fake",
+    ) -> None:
         steps = tuple(script)
         if not steps or not isinstance(steps[-1], _FINAL_STEPS):
             raise ValueError("a FakeRuntime script must end with a RuntimeResult, Raise or Hang")
         if any(isinstance(step, _FINAL_STEPS) for step in steps[:-1]):
             raise ValueError("a FakeRuntime script may hold only one final step, at the end")
         self._script = steps
+        self.provider_id = provider_id
+        self.runtime_id = runtime_id
         self.requests: list[RuntimeRequest] = []
         self.hanging = asyncio.Event()
         self.cancelled = False

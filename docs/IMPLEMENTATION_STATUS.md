@@ -586,3 +586,27 @@ A fresh reviewer read the whole branch. Four findings were fixed, each with a re
 - Two evaluations of the same new attempt at once: the second gets the stored result (or `EvaluationConflictError` at another commit) instead of a database error.
 
 Deferred minors: binary changes are not detected in `--binary` diffs, and their patch data counts toward the 200 KiB review limit; line numbers after `\ No newline at end of file` are off by one; a crash during the failed-test re-run is not retried; database errors in `evaluate` raise rather than return `error`; a replaced `error` row keeps its old `created_at`.
+
+## M2.5.1 Provider and runtime seam
+
+### Neutral runtime contract (issue #57, 2026-12-17)
+
+ADR 0014 point 3, backward compatible, no second runtime adapter:
+
+- **`RuntimeRequest`** now carries `provider`, `runtime`, `state_dir` (was `config_dir`) and `resume_ref` (was `resume_sdk_session_id`). **`RuntimeResult`** carries `runtime_session_ref` (was `sdk_session_id`). Usage keeps its one provider-neutral token shape.
+- **Every `AgentRuntime`** declares `provider_id` and `runtime_id`:
+  - `ClaudeRuntime` is `anthropic` / `claude-agent-sdk`, and it refuses a request for another provider or runtime before any SDK call.
+  - `FakeRuntime` is `fake` / `fake` unless a test names the runtime it stands in for.
+- **The Session Manager**:
+  - records the provider and runtime on every Session;
+  - names each Session's state folder by runtime id (`<root>/sessions/<id>/claude-agent-sdk`, previously `.../claude`; old folders are left alone, since nothing reads them before M2.10);
+  - returns the ids and `runtime_session_ref` in `SessionResult` and `session_view`.
+- **Migration 0007**:
+  - renames `sdk_session_id` to `runtime_session_ref` on `sessions` and `checkpoints`;
+  - adds `sessions.provider` and `sessions.runtime` (NOT NULL; existing rows backfilled as `anthropic` / `claude-agent-sdk`) and `sessions.resume_ref`.
+
+  The downgrade restores the old names and values.
+- **New import-linter contract:** no Pillar imports a concrete runtime adapter (`agentos.infrastructure.runtime.claude`). A planted import was shown to break it.
+
+Verification: `scripts/check.sh` with an isolated test stack (`AGENTOS_TEST_COMPOSE_PROJECT=agentos-test-t01`, `AGENTOS_TEST_DB_PORT=55471`); results in the PR description. The opt-in real-call test (`tests/integration/test_claude_runtime.py`) was updated to the new names but not run; the owner runs it.
+

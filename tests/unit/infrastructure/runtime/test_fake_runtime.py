@@ -27,7 +27,9 @@ def _request(tmp_path: Path) -> RuntimeRequest:
         output_schema={"type": "object", "properties": {"steps": {"type": "array"}}},
         max_turns=3,
         max_budget_usd=Decimal("0.10"),
-        config_dir=tmp_path / "claude",
+        provider="fake",
+        runtime="fake",
+        state_dir=tmp_path / "fake",
         cwd=tmp_path,
     )
 
@@ -43,7 +45,7 @@ async def test_fake_runtime_streams_scripted_events_then_result(tmp_path: Path) 
         structured_output={"steps": ["a"]},
         cost_usd=Decimal("0.012"),
         turns=2,
-        sdk_session_id="sdk-1",
+        runtime_session_ref="sdk-1",
         input_tokens=100,
         output_tokens=20,
     )
@@ -174,3 +176,36 @@ async def test_fake_runtime_raises_scripted_runtime_error(tmp_path: Path) -> Non
     assert raised.value is error
     assert seen == [TextDelta(text="partial")]
     assert not runtime.cancelled
+
+
+def test_fake_runtime_declares_fake_ids_by_default() -> None:
+    runtime = FakeRuntime([RuntimeResult(status="completed")])
+
+    assert (runtime.provider_id, runtime.runtime_id) == ("fake", "fake")
+
+
+def test_fake_runtime_can_stand_in_for_a_named_runtime() -> None:
+    runtime = FakeRuntime(
+        [RuntimeResult(status="completed")],
+        provider_id="anthropic",
+        runtime_id="claude-agent-sdk",
+    )
+
+    assert (runtime.provider_id, runtime.runtime_id) == ("anthropic", "claude-agent-sdk")
+
+
+@pytest.mark.parametrize(
+    "update",
+    [{"runtime": "claude-agent-sdk"}, {"provider": "anthropic"}],
+    ids=["other-runtime", "other-provider"],
+)
+async def test_fake_runtime_refuses_a_request_for_another_runtime_or_provider(
+    tmp_path: Path, update: dict[str, str]
+) -> None:
+    runtime = FakeRuntime([RuntimeResult(status="completed")])
+    request = _request(tmp_path).model_copy(update=update)
+
+    with pytest.raises(ValueError, match=r"runtime|provider"):
+        await _collect(runtime, request)
+
+    assert runtime.requests == []

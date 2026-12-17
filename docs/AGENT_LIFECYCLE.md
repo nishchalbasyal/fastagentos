@@ -168,7 +168,7 @@ The other lifecycles are documented where they are owned:
 1. **Is the container still running?** Containers survive a backend restart. If it is, reattach to its output stream from the last persisted event, and the session continues. Nothing is repeated.
 2. Otherwise, load the latest checkpoint. If the worktree has changes newer than the snapshot commit, snapshot them as a `recovery` commit, so partial work is kept and visible to review.
 3. Get a **new grant** (fresh token) and a new allocation (admission applies).
-4. Start a new container on the same worktree and session directory, with SDK `resume=<sdk_session_id>`.
+4. Start a new container on the same worktree and session directory, passing the checkpoint's `runtime_session_ref` as the request's `resume_ref` (for the Claude Agent SDK, `resume=<session id>`).
 5. If the transcript is missing or corrupt, start a fresh SDK session whose prompt contains the checkpoint's `steps_done`, the commits since the base, and `next_step`, with the instruction: *"These steps are complete and committed. Do not redo them; continue from: …"*.
 6. `recovery_count += 1`. After 2 failed recoveries, mark the session `failed` and let the Master Agent decide.
 

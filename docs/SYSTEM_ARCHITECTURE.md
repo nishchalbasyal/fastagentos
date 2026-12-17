@@ -128,6 +128,7 @@ Dependency rules, enforced by import-linter (`uv run lint-imports`, part of `scr
 | `pillars.*` may import `services`, `infrastructure` and `core`. A pillar imports another pillar only through that pillar's `interface` module (Protocols and DTOs). | Pillars stay independently testable and swappable. |
 | `services` and `infrastructure` never import `pillars`. | Dependencies point downward only. |
 | Only `infrastructure.runtime.claude` imports `claude_agent_sdk`. | The SDK is replaceable and testable through a fake runtime. |
+| No Pillar imports a concrete Model provider or Agent runtime adapter (today `infrastructure.runtime.claude`; each new adapter is added to the contract). | Pillars depend on the `AgentRuntime` port only ([ADR 0014](decisions/0014-model-providers-and-agent-runtimes.md)). |
 | Only `infrastructure.isolation` talks to Docker. | One place enforces container security flags. |
 | `services.packages` never reads tables of privacy class P (private). | Exports cannot leak private data by construction. |
 | `runner` imports only `core` and the SDK. It ships in the agent image and has no database, git or Docker access. | It runs on the untrusted side. |

@@ -157,7 +157,12 @@ class SessionRow(Base):
     )
     role: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)
-    sdk_session_id: Mapped[str | None] = mapped_column(Text)
+    # ADR 0014: the Model provider and Agent runtime that ran the Session, and the runtime's
+    # own opaque references (its session id, and the reference this Session resumed from).
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    runtime: Mapped[str] = mapped_column(Text, nullable=False)
+    runtime_session_ref: Mapped[str | None] = mapped_column(Text)
+    resume_ref: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(Text)
     max_turns: Mapped[int] = mapped_column(Integer, nullable=False)
     budget_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
@@ -207,7 +212,7 @@ class CheckpointRow(Base):
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
-    sdk_session_id: Mapped[str | None] = mapped_column(Text)
+    runtime_session_ref: Mapped[str | None] = mapped_column(Text)
     # Relative to the Session's own directory.
     transcript_ref: Mapped[str | None] = mapped_column(Text)
     snapshot_commit: Mapped[str | None] = mapped_column(CHAR(40))

@@ -93,6 +93,8 @@ class SessionManager:
                     cache_read_tokens=0,
                     cache_write_tokens=0,
                     workspace_id=spec.workspace_id,
+                    provider=self._runtime.provider_id,
+                    runtime=self._runtime.runtime_id,
                     started_at=utc_now(),
                 )
             )
@@ -181,7 +183,7 @@ class SessionManager:
                     session_id=session_id,
                     seq=(latest_seq or 0) + 1,
                     reason=reason,
-                    sdk_session_id=row.sdk_session_id,
+                    runtime_session_ref=row.runtime_session_ref,
                     transcript_ref="transcript.jsonl",
                     snapshot_commit=snapshot_commit,
                     progress={
@@ -257,12 +259,16 @@ class SessionManager:
                 output_tokens=row.output_tokens,
                 cache_read_tokens=row.cache_read_tokens,
                 cache_write_tokens=row.cache_write_tokens,
+                provider=row.provider,
+                runtime=row.runtime,
+                runtime_session_ref=row.runtime_session_ref,
             )
 
     async def _run_session(
         self, session_id: uuid.UUID, spec: SessionSpec, state: _RunState
     ) -> SessionResult:
         state.started = True
+        session_dir = self._sessions_root / "sessions" / str(session_id)
         request = RuntimeRequest(
             prompt=spec.prompt,
             system_prompt=spec.system_prompt,
@@ -270,9 +276,11 @@ class SessionManager:
             output_schema=spec.output_schema,
             max_turns=spec.max_turns,
             max_budget_usd=spec.budget_usd,
-            config_dir=self._sessions_root / "sessions" / str(session_id) / "claude",
-            cwd=self._sessions_root / "sessions" / str(session_id),
-            resume_sdk_session_id=None,
+            provider=self._runtime.provider_id,
+            runtime=self._runtime.runtime_id,
+            state_dir=session_dir / self._runtime.runtime_id,
+            cwd=session_dir,
+            resume_ref=None,
         )
         try:
             async with self._event_bus.transaction() as tx:
@@ -343,7 +351,7 @@ class SessionManager:
                         cost_usd=result.cost_usd,
                         turns=result.turns,
                         failure_reason=self._runtime_failure_reason(result),
-                        sdk_session_id=result.sdk_session_id,
+                        runtime_session_ref=result.runtime_session_ref,
                         input_tokens=result.input_tokens,
                         output_tokens=result.output_tokens,
                         cache_read_tokens=result.cache_read_tokens,
@@ -397,7 +405,7 @@ class SessionManager:
         row.failure_reason = result.failure_reason
         row.spent_usd = result.cost_usd
         row.turns = result.turns
-        row.sdk_session_id = result.sdk_session_id
+        row.runtime_session_ref = result.runtime_session_ref
         row.structured_output = cast(dict[str, object] | None, result.structured_output)
         row.input_tokens = result.input_tokens
         row.output_tokens = result.output_tokens
@@ -408,7 +416,13 @@ class SessionManager:
         await tx.record(
             self._terminal_event(row, reason, latest_checkpoint, result.cost_usd, result.turns)
         )
-        return True, result.model_copy(update={"checkpoint_id": latest_checkpoint})
+        return True, result.model_copy(
+            update={
+                "checkpoint_id": latest_checkpoint,
+                "provider": row.provider,
+                "runtime": row.runtime,
+            }
+        )
 
     async def _locked_session(self, tx: EventTransaction, session_id: uuid.UUID) -> SessionRow:
         row = await tx.session.scalar(
@@ -441,7 +455,9 @@ class SessionManager:
             output_tokens=row.output_tokens,
             cache_read_tokens=row.cache_read_tokens,
             cache_write_tokens=row.cache_write_tokens,
-            sdk_session_id=row.sdk_session_id,
+            runtime_session_ref=row.runtime_session_ref,
+            provider=row.provider,
+            runtime=row.runtime,
         )
 
     def _event(

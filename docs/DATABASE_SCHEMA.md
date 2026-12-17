@@ -294,7 +294,10 @@ Class **P**.
 | `agent_instance_id` | uuid | yes | FK → agent_instances ON DELETE SET NULL; required when `role = 'worker'` (CHECK) |
 | `role` | text | no | CHECK in `master, feedback_review, feedback_check, worker` |
 | `status` | text | no | CHECK in `starting, active, interrupted, completed, failed, timed_out, budget_exhausted, abandoned` |
-| `sdk_session_id` | text | yes | |
+| `provider` | text | no | the Model provider id, for example `anthropic` (ADR 0014; migration 0007 backfilled older rows as `anthropic`). Deliberately no CHECK: the set grows with each provider and runtime, and tests use `fake` |
+| `runtime` | text | no | the Agent runtime id, for example `claude-agent-sdk` (backfilled likewise) |
+| `runtime_session_ref` | text | yes | the runtime's own opaque session reference (was `sdk_session_id` before migration 0007) |
+| `resume_ref` | text | yes | the `runtime_session_ref` this Session resumed from; unused until M2.10 |
 | `model` | text | yes | |
 | `max_turns` | int | no | |
 | `budget_usd` | numeric(12,6) | no | |
@@ -325,7 +328,7 @@ Class **P**.
 | `session_id` | uuid | no | FK → sessions ON DELETE CASCADE |
 | `seq` | int | no | 1, 2, … |
 | `reason` | text | no | CHECK in `pre_compact, progress, interval, suspend, completion, manual` |
-| `sdk_session_id` | text | yes | |
+| `runtime_session_ref` | text | yes | the Session's runtime reference at checkpoint time (was `sdk_session_id` before migration 0007) |
 | `transcript_ref` | text | yes | path relative to the session directory |
 | `snapshot_commit` | char(40) | yes | from `RepoManager.snapshot` |
 | `progress` | jsonb | no | `{steps_done[], next_step, notes}` |

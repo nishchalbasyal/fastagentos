@@ -84,6 +84,13 @@ ignore_imports = ["agentos.infrastructure.runtime.claude.** -> claude_agent_sdk"
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
+name = "No Pillar imports a concrete Model provider or Agent runtime adapter (ADR 0014)"
+# Add every new provider or runtime adapter here (M2.7b: the Codex runtime, the OpenAI provider).
+type = "forbidden"
+source_modules = ["agentos.pillars"]
+forbidden_modules = ["agentos.infrastructure.runtime.claude"]
+
+[[tool.importlinter.contracts]]
 name = "Only infrastructure.isolation talks to Docker"
 type = "forbidden"
 source_modules = ["agentos"]

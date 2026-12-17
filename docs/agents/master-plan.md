@@ -1,5 +1,7 @@
 # Master plan — AgentOS Phase 2 parallel development (controller: Claude)
 
+> **HISTORICAL (2026-12-17). Do not follow this plan.** It records the M2.2–M2.4 parallel work and the 2026-12-18 demo, and was last updated on 2026-12-15. Its "Next steps" and "read this file first" instructions no longer apply. For current work, use [ADR 0019](../decisions/0019-desktop-beta-platforms-and-distribution.md), the [development roadmap](../DEVELOPMENT_ROADMAP.md) and the GitHub issues for the Desktop Beta. The text below is kept unchanged as a record.
+
 > Moved into the repo on 2026-12-16 from `.superpowers/parallel-dev/master-plan.md`. Worker prompts now live in `docs/agents/prompts/` (index: `docs/agents/prompts/README.md`) and the contract in `docs/agents/contract.md`. Older sections below keep the `.superpowers/` paths they had when written.
 
 Updated 2026-12-15 at the end of session 4. **Next controller session: read this file first, then do "Next steps" in order, verifying each against the repo.**

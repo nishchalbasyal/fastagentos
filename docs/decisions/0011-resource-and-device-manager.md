@@ -1,6 +1,6 @@
 # 0011. Resource & Device Manager as shared infrastructure with admission control
 
-- Status: Accepted
+- Status: Accepted; platform scope superseded in part by [0019](0019-desktop-beta-platforms-and-distribution.md) (Windows host + WSL2 VM added as capacity domains; Linux is next)
 - Date: 2026-12-14
 
 ## Context

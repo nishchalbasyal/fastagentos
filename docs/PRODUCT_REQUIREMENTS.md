@@ -150,7 +150,7 @@ Each requirement is one testable statement. IDs are stable. Never renumber them;
 - **NFR-5 Private by default.** No telemetry. No upload of project data except model inference to the provider the user configured.
 - **NFR-6 Portable database.** The same schema and migrations run against local Docker PostgreSQL or a remote PostgreSQL, changing configuration only.
 - **NFR-7 Host-safe.** AgentOS keeps configurable CPU, memory and disk reserves, and never starts work that would exceed them.
-- **NFR-8 Platforms.** The first target is macOS with Docker Desktop. Linux with Docker Engine must remain possible. Windows is not a v1 target.
+- **NFR-8 Platforms.** *Superseded in part by [ADR 0019](decisions/0019-desktop-beta-platforms-and-distribution.md):* the Desktop Beta targets macOS 14+ (Apple silicon) and Windows 11 (x64), both with Docker Desktop; Linux with Docker Engine is next. *Original text:* The first target is macOS with Docker Desktop. Linux with Docker Engine must remain possible. Windows is not a v1 target.
 - **NFR-9 Observable.** Every state change in the system produces a persisted event, and the UI can replay from any point.
 - **NFR-10 Maintainable.** Each pillar and service can be tested in isolation, using fakes of its dependencies.
 
@@ -195,7 +195,7 @@ The owner's screen designs (project workspace, Workforce, Agent library) are in 
 
 ## 10. Phase 2 success criteria (v1 "local core")
 
-1. On a clean macOS machine with Docker Desktop and an API key, a user can take a small real project from description to approved plan to at least two specialist tasks completed, evaluated and integrated into the integration branch. Every specialist runs in a container.
+1. On a clean macOS machine with Docker Desktop and an API key, a user can take a small real project from description to approved plan to at least two specialist tasks completed, evaluated and integrated into the integration branch. Every specialist runs in a container. *Extended by [ADR 0019](decisions/0019-desktop-beta-platforms-and-distribution.md): the same holds on a clean Windows 11 machine with Docker Desktop.*
 2. Killing the backend mid-task and restarting it resumes the task from its checkpoint, without repeating committed work.
 3. No session exceeds its budget, and no container can reach the internet, the host or PostgreSQL except through the gateway. This is proven by automated tests.
 4. Every pillar has unit tests that run with no Docker, database or network, and integration tests against real dependencies.

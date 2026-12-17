@@ -64,7 +64,7 @@
   - Model credentials come from the environment or `.env` (mode 600, created by `scripts/init-env.sh` for the database password; the user adds the API key).
   - The backend reads them at start and keeps them **only in the gateway's memory**.
   - Agent SDK sessions receive `ANTHROPIC_BASE_URL` (the gateway) and a per-session `ANTHROPIC_AUTH_TOKEN`, never the real key.
-- **Later:** the OS keychain (macOS Keychain; libsecret on Linux) for the model credential and the Hub token, plus a Settings screen to set them.
+- **Desktop Beta** ([ADR 0019](decisions/0019-desktop-beta-platforms-and-distribution.md)): onboarding stores the model credential in the OS secret store (macOS Keychain; Windows Credential Manager; Secret Service on Linux when Linux is supported), in an item AgentOS creates and owns, with a Settings screen to replace or remove it. The environment and `.env` stay as the developer path. *Superseded text:* "**Later:** the OS keychain (macOS Keychain; libsecret on Linux) for the model credential and the Hub token, plus a Settings screen to set them." The Hub token still comes later.
 - **Never:** hardcoded secrets; secrets in PostgreSQL, packages, events, logs, `session.json`, transcripts or exports.
 - **Authentication methods** ([ADR 0014](decisions/0014-model-providers-and-agent-runtimes.md)): only the methods each **Model provider** officially permits for third-party products.
   - **Anthropic:** API key or a cloud provider.
@@ -169,6 +169,6 @@ The permission model is summarised here; the detail is in [ISOLATION_ARCHITECTUR
 - The container boundary is not a VM boundary. The egress allowlist bounds where data can go, not what is sent. Agents can damage files within their write scope. The Linux gateway binding is untested. See [ISOLATION_ARCHITECTURE.md §12](ISOLATION_ARCHITECTURE.md#12-security-limitations).
 - `fs.execute` and `fs.delete` cannot be separated from write at the kernel level on Docker bind mounts. They are enforced by tool rules and post-hoc scope checks ([RESOURCE_AND_DEVICE_MANAGEMENT.md §2](RESOURCE_AND_DEVICE_MANAGEMENT.md#2-host-device-permission-model)).
 - Package signing is not in v1alpha1.
-- OS keychain integration comes after Phase 2.
+- OS keychain integration arrives with the Desktop Beta ([ADR 0019](decisions/0019-desktop-beta-platforms-and-distribution.md)); it was planned for after Phase 2.
 - A vulnerability disclosure process must be defined before the first public release.
 - The interaction between the SDK's Commercial Terms and its MIT license needs legal review.

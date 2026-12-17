@@ -36,11 +36,13 @@ async def factory(fresh_db_url: str) -> AsyncIterator[async_sessionmaker[AsyncSe
 
 
 @pytest.mark.integration
+@pytest.mark.skipif(
+    os.environ.get("AGENTOS_RUN_REAL_MODEL_TESTS") != "1",
+    reason="set AGENTOS_RUN_REAL_MODEL_TESTS=1 to run the real discovery session",
+)
 async def test_real_master_session_asks_valid_questions(
     factory: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> None:
-    if os.environ.get("AGENTOS_RUN_REAL_MODEL_TESTS") != "1":
-        pytest.skip("set AGENTOS_RUN_REAL_MODEL_TESTS=1 to run the real discovery session")
     if not os.environ.get("ANTHROPIC_API_KEY"):
         pytest.fail("ANTHROPIC_API_KEY is not set")
     model = os.environ.get("AGENTOS_TEST_MODEL")

@@ -38,7 +38,7 @@ class PostgresProjectStore:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
 
-    async def create(self, record: ProjectRecord, session: AsyncSession | None) -> None:
+    async def create(self, record: ProjectRecord, session: AsyncSession | None = None) -> None:
         if session is None:
             async with self._session_factory() as owned, owned.begin():
                 await self.create(record, owned)
@@ -58,7 +58,11 @@ class PostgresProjectStore:
         await session.flush()
 
     async def status(
-        self, project_id: uuid.UUID, session: AsyncSession | None, *, for_update: bool = False
+        self,
+        project_id: uuid.UUID,
+        session: AsyncSession | None = None,
+        *,
+        for_update: bool = False,
     ) -> ProjectStatus | None:
         if session is None:
             async with self._session_factory() as owned:
@@ -69,7 +73,7 @@ class PostgresProjectStore:
         return cast(ProjectStatus | None, await session.scalar(query))
 
     async def set_status(
-        self, project_id: uuid.UUID, status: ProjectStatus, session: AsyncSession | None
+        self, project_id: uuid.UUID, status: ProjectStatus, session: AsyncSession | None = None
     ) -> None:
         if session is None:
             async with self._session_factory() as owned, owned.begin():
@@ -82,7 +86,10 @@ class PostgresProjectStore:
         )
 
     async def add_questions(
-        self, project_id: uuid.UUID, questions: Sequence[NewQuestion], session: AsyncSession | None
+        self,
+        project_id: uuid.UUID,
+        questions: Sequence[NewQuestion],
+        session: AsyncSession | None = None,
     ) -> None:
         if session is None:
             async with self._session_factory() as owned, owned.begin():
@@ -101,7 +108,7 @@ class PostgresProjectStore:
         await session.flush()
 
     async def record_answer(
-        self, project_id: uuid.UUID, answer: DiscoveryAnswer, session: AsyncSession | None
+        self, project_id: uuid.UUID, answer: DiscoveryAnswer, session: AsyncSession | None = None
     ) -> bool:
         if session is None:
             async with self._session_factory() as owned, owned.begin():

@@ -82,15 +82,10 @@ class FakeSessions:
 
 
 @dataclass
-class _Question:
-    view: DiscoveryQuestionView
-
-
-@dataclass
 class _Project:
     record: ProjectRecord
     status: ProjectStatus = "draft"
-    questions: list[_Question] = field(default_factory=list)
+    questions: list[DiscoveryQuestionView] = field(default_factory=list)
 
 
 class FakeStore:
@@ -99,47 +94,46 @@ class FakeStore:
     def __init__(self) -> None:
         self.projects: dict[uuid.UUID, _Project] = {}
 
-    async def create(self, record: ProjectRecord, session: object | None) -> None:
+    async def create(self, record: ProjectRecord, session: object | None = None) -> None:
         self.projects[record.project_id] = _Project(record)
 
     async def status(
-        self, project_id: uuid.UUID, session: object | None, *, for_update: bool = False
+        self, project_id: uuid.UUID, session: object | None = None, *, for_update: bool = False
     ) -> ProjectStatus | None:
         project = self.projects.get(project_id)
         return None if project is None else project.status
 
     async def set_status(
-        self, project_id: uuid.UUID, status: ProjectStatus, session: object | None
+        self, project_id: uuid.UUID, status: ProjectStatus, session: object | None = None
     ) -> None:
         self.projects[project_id].status = status
 
     async def add_questions(
-        self, project_id: uuid.UUID, questions: Sequence[NewQuestion], session: object | None
+        self, project_id: uuid.UUID, questions: Sequence[NewQuestion], session: object | None = None
     ) -> None:
         for question in questions:
             self.projects[project_id].questions.append(
-                _Question(
-                    DiscoveryQuestionView(
-                        question_id=question.question_id,
-                        ordinal=question.ordinal,
-                        question=question.question,
-                        rationale=question.rationale,
-                        state="open",
-                        answer=None,
-                        answered_at=None,
-                        skipped_at=None,
-                    )
+                DiscoveryQuestionView(
+                    question_id=question.question_id,
+                    ordinal=question.ordinal,
+                    question=question.question,
+                    rationale=question.rationale,
+                    state="open",
+                    answer=None,
+                    answered_at=None,
+                    skipped_at=None,
                 )
             )
 
     async def record_answer(
-        self, project_id: uuid.UUID, answer: DiscoveryAnswer, session: object | None
+        self, project_id: uuid.UUID, answer: DiscoveryAnswer, session: object | None = None
     ) -> bool:
-        for question in self.projects[project_id].questions:
-            if question.view.question_id == answer.question_id:
+        questions = self.projects[project_id].questions
+        for index, question in enumerate(questions):
+            if question.question_id == answer.question_id:
                 now = datetime.now(UTC)
-                question.view = (
-                    question.view.model_copy(
+                questions[index] = (
+                    question.model_copy(
                         update={
                             "state": "skipped",
                             "answer": None,
@@ -148,7 +142,7 @@ class FakeStore:
                         }
                     )
                     if answer.skip
-                    else question.view.model_copy(
+                    else question.model_copy(
                         update={
                             "state": "answered",
                             "answer": answer.answer,
@@ -176,9 +170,7 @@ class FakeStore:
             base_branch=record.base_branch,
             status=project.status,
             budget_usd=record.budget_usd,
-            questions=tuple(
-                sorted((q.view for q in project.questions), key=lambda view: view.ordinal)
-            ),
+            questions=tuple(sorted(project.questions, key=lambda view: view.ordinal)),
         )
 
 

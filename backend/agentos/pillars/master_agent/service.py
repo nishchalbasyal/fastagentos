@@ -121,7 +121,7 @@ class MasterAgentService:
         """Create the Project, check its repository, then ask the clarifying questions.
 
         Raises RepositoryNotReadyError (the Project stays `draft`) or DiscoveryFailedError
-        (it stays `discovery`); both carry the new Project's id.
+        (it stays `discovery`); both carry the new Project's id, for `retry_discovery`.
         """
         project_id = new_id()
         record = ProjectRecord(
@@ -136,23 +136,16 @@ class MasterAgentService:
         async with self.bus.transaction() as tx:
             await self.store.create(record, tx.session)
             await tx.record(_state_event(project_id, None, "draft", "created"))
-        try:
-            inspection = await self.repo.inspect(Path(req.repo_path), req.base_branch)
-        except Exception as error:
-            raise RepositoryNotReadyError(
-                project_id, f"repository inspection failed: {type(error).__name__}"
-            ) from error
-        problem = _repository_problem(inspection)
-        if problem is not None:
-            raise RepositoryNotReadyError(project_id, problem)
-        await self._transition(project_id, "discovery", "repository inspected and clean")
+        await self._leave_draft(project_id, req.repo_path, req.base_branch)
         await self._discover(project_id)
         return project_id
 
     async def retry_discovery(self, project_id: ProjectId) -> None:
-        """Run discovery again for a Project whose discovery failed."""
+        """Retry a stalled Project: re-inspect a `draft` one, or re-ask a `discovery` one."""
         view = await self._view(project_id)
-        if view.status != "discovery" or view.questions:
+        if view.status == "draft":
+            await self._leave_draft(project_id, view.repo_path, view.base_branch)
+        elif view.status != "discovery" or view.questions:
             raise DiscoveryStateError(
                 f"Project {project_id} is not waiting for discovery (status {view.status})."
             )
@@ -166,25 +159,20 @@ class MasterAgentService:
         if len(set(ids)) != len(ids):
             raise AnswerRejectedError("each question may appear only once per call")
         async with self.bus.transaction() as tx:
-            status = await self.store.status(project_id, tx.session, for_update=True)
-            if status is None:
-                raise ProjectNotFoundError(f"No Project {project_id}.")
+            status = await self._locked_status(tx, project_id)
             if status != "discovery":
                 raise AnswerRejectedError(
                     f"Project {project_id} is in {status}, not discovery; answers are closed."
                 )
-            view = await self.store.view(project_id, tx.session)
-            assert view is not None
-            known = {question.question_id for question in view.questions}
+            known = {q.question_id for q in (await self._view(project_id, tx)).questions}
             unknown = [str(question_id) for question_id in ids if question_id not in known]
             if unknown:
                 raise AnswerRejectedError(f"Project {project_id} has no question {unknown[0]}.")
             for answer in answers:
                 await self.store.record_answer(project_id, answer, tx.session)
-            view = await self.store.view(project_id, tx.session)
-            assert view is not None
-            if view.questions and all(q.state != "open" for q in view.questions):
-                await self._change(
+            questions = (await self._view(project_id, tx)).questions
+            if questions and all(question.state != "open" for question in questions):
+                await self._apply_transition(
                     tx, project_id, status, "planning", "all questions answered or skipped"
                 )
         return await self._view(project_id)
@@ -192,20 +180,44 @@ class MasterAgentService:
     async def project_view(self, project_id: ProjectId) -> ProjectView:
         return await self._view(project_id)
 
-    async def _view(self, project_id: uuid.UUID) -> ProjectView:
-        view = await self.store.view(project_id)
+    async def _view(
+        self, project_id: uuid.UUID, tx: _EventTransactionPort | None = None
+    ) -> ProjectView:
+        view = await self.store.view(project_id, None if tx is None else tx.session)
         if view is None:
             raise ProjectNotFoundError(f"No Project {project_id}.")
         return view
 
-    async def _transition(self, project_id: uuid.UUID, target: ProjectStatus, reason: str) -> None:
-        async with self.bus.transaction() as tx:
-            current = await self.store.status(project_id, tx.session, for_update=True)
-            if current is None:
-                raise ProjectNotFoundError(f"No Project {project_id}.")
-            await self._change(tx, project_id, current, target, reason)
+    async def _locked_status(
+        self, tx: _EventTransactionPort, project_id: uuid.UUID
+    ) -> ProjectStatus:
+        status = await self.store.status(project_id, tx.session, for_update=True)
+        if status is None:
+            raise ProjectNotFoundError(f"No Project {project_id}.")
+        return status
 
-    async def _change(
+    async def _leave_draft(self, project_id: uuid.UUID, repo_path: str, base_branch: str) -> None:
+        """`draft → discovery` once `RepoManager.inspect` reports a clean repository.
+
+        `inspect` itself rejects a path that is not a repository's top level and a missing
+        base branch; only uncommitted changes are left to check here.
+        """
+        try:
+            inspection = await self.repo.inspect(Path(repo_path), base_branch)
+        except Exception as error:
+            raise RepositoryNotReadyError(
+                project_id, f"repository inspection failed: {type(error).__name__}"
+            ) from error
+        problem = _repository_problem(inspection)
+        if problem is not None:
+            raise RepositoryNotReadyError(project_id, problem)
+        async with self.bus.transaction() as tx:
+            status = await self._locked_status(tx, project_id)
+            await self._apply_transition(
+                tx, project_id, status, "discovery", "repository inspected and clean"
+            )
+
+    async def _apply_transition(
         self,
         tx: _EventTransactionPort,
         project_id: uuid.UUID,
@@ -213,21 +225,20 @@ class MasterAgentService:
         target: ProjectStatus,
         reason: str,
     ) -> None:
+        """Change the status inside `tx`, the caller's transaction, with its event."""
         check_transition(current, target)
         await self.store.set_status(project_id, target, tx.session)
         await tx.record(_state_event(project_id, current, target, reason))
 
     async def _discover(self, project_id: uuid.UUID) -> None:
-        view = await self._view(project_id)
-        questions, session_id = await self._ask(view)
+        questions, session_id = await self._ask(await self._view(project_id))
         new = [
             NewQuestion(new_id(), ordinal, item.question, item.rationale)
             for ordinal, item in enumerate(questions, 1)
         ]
         async with self.bus.transaction() as tx:
-            status = await self.store.status(project_id, tx.session, for_update=True)
-            current = await self.store.view(project_id, tx.session)
-            if status != "discovery" or current is None or current.questions:
+            status = await self._locked_status(tx, project_id)
+            if status != "discovery" or (await self._view(project_id, tx)).questions:
                 raise DiscoveryStateError(
                     f"Project {project_id} changed while discovery ran (status {status})."
                 )
@@ -242,13 +253,14 @@ class MasterAgentService:
                 )
             )
             if not new:
-                await self._change(
+                await self._apply_transition(
                     tx, project_id, "discovery", "planning", "no clarifying questions needed"
                 )
 
     async def _ask(self, view: ProjectView) -> tuple[tuple[ParsedQuestion, ...], uuid.UUID]:
-        """Run the discovery session, retrying once; the reason of the last failure is raised."""
+        """Run the discovery session, retrying once; the last failure is raised, chained."""
         reason: str | None = None
+        cause: Exception | None = None
         for _ in range(_DISCOVERY_ATTEMPTS):
             spec = SessionSpec(
                 project_id=view.project_id,
@@ -265,8 +277,10 @@ class MasterAgentService:
                 handle = await self.sessions.start(spec)
                 result = await self.sessions.wait(handle.session_id)
             except Exception as error:
-                reason = f"session error {type(error).__name__}"
+                # Only the class name goes into the prompt; the error itself stays chained.
+                reason, cause = f"session error {type(error).__name__}", error
                 continue
+            cause = None
             if result.status != "completed":
                 reason = f"session {result.status}"
                 continue
@@ -275,4 +289,4 @@ class MasterAgentService:
                 reason = "the answer did not match the questions schema"
                 continue
             return questions, handle.session_id
-        raise DiscoveryFailedError(view.project_id, reason or "no attempt ran")
+        raise DiscoveryFailedError(view.project_id, reason or "no attempt ran") from cause

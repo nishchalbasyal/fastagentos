@@ -652,9 +652,11 @@ New Pillar `agentos.pillars.master_agent` (added to the Pillar independence cont
 
 - **`ProjectStateMachine`** (`state_machine.check_transition`): the edges of [AGENT_LIFECYCLE.md §2](AGENT_LIFECYCLE.md#2-project-lifecycle), nothing else. Every status change goes through it and is written with its `master.project.state_changed` event (`from`, `to`, `reason`) in one event-bus transaction (ADR 0004).
 - **`start_project`**: creates the Project in `draft` (event `from: null`), inspects the repository through the Repo Manager interface, and moves to `discovery` only when it is clean; otherwise it raises `RepositoryNotReadyError` and the Project stays `draft`. Discovery then runs as a host `master` Session (no workspace, JSON-schema output, prompt `discovery-v1`); code validates the questions (at most 8, non-blank, no repeats) and stores them with `master.discovery.questions_posted`. No questions → straight to `planning`.
-- **Failure:** one retry, with the refusal reason in the prompt; after two failed attempts `DiscoveryFailedError` and the Project stays in `discovery` with no questions. `retry_discovery` runs it again.
+- **Failure:** one retry, with the refusal reason in the prompt; after two failed attempts `DiscoveryFailedError` (chained to the last session error) and the Project stays in `discovery` with no questions. `retry_discovery` runs it again; for a Project left in `draft` it re-inspects the repository first.
 - **`submit_answers`**: answers and skips in any order, in one or several calls; an answer may replace a skip. Unknown, foreign or repeated question ids, or answers outside `discovery`, are rejected with no change. Once no question is open the Project moves to `planning`.
 - **Migration `0008`** creates `discovery_questions`, with `skipped_at` added to the planned columns ([DATABASE_SCHEMA.md](DATABASE_SCHEMA.md)). `tests/integration/test_migrations.py` lists the new table in its exact head set.
+
+Differences from CORE_PILLARS §5, for the owner to accept: `retry_discovery` is new; `submit_answers` returns the `ProjectView` instead of `None`; Project creation emits `state_changed` with `from: null`. The reason a Project stays in `draft` is returned in `RepositoryNotReadyError` but not stored (no column for it in `projects`).
 
 Not in this ticket: planning (#63); the in-process read-only MCP tools (`get_project_state`, `get_repo_inspection`) named in CORE_PILLARS §5 (the discovery prompt carries the name and goal instead); API endpoints (#78–#80).
 

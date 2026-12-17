@@ -3,6 +3,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal, Protocol, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -71,10 +72,14 @@ class ProjectRequest(BaseModel, frozen=True):
 
     @model_validator(mode="after")
     def _absolute_repo_path(self) -> Self:
-        if not self.repo_path.startswith("/") and not (
-            len(self.repo_path) > 2 and self.repo_path[1] == ":"
-        ):
+        # Either platform's absolute form; `C:foo` (drive-relative) is not absolute.
+        path = self.repo_path
+        if not (PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()):
             raise ValueError("repo_path must be an absolute path")
+        return self
+
+    @model_validator(mode="after")
+    def _non_blank_text(self) -> Self:
         if not self.name.strip() or not self.goal.strip():
             raise ValueError("name and goal must not be blank")
         return self

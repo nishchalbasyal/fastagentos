@@ -307,3 +307,44 @@ async def test_unknown_project_is_reported() -> None:
         await agent.project_view(uuid.uuid4())
     with pytest.raises(ProjectNotFoundError):
         await agent.submit_answers(uuid.uuid4(), [])
+
+
+async def test_retry_discovery_reinspects_a_draft_project_once_the_repo_is_clean() -> None:
+    repo = FakeRepo(dirty={"staged": [], "unstaged": ["app.py"], "untracked": []})
+    agent, _, _, bus = make_agent([questions_result("Q1?")], repo=repo)
+    with pytest.raises(RepositoryNotReadyError) as raised:
+        await agent.start_project(REQUEST)
+    project_id = raised.value.project_id
+
+    with pytest.raises(RepositoryNotReadyError):
+        await agent.retry_discovery(project_id)
+    repo.dirty = {"staged": [], "unstaged": [], "untracked": []}
+    await agent.retry_discovery(project_id)
+
+    view = await agent.project_view(project_id)
+    assert view.status == "discovery"
+    assert [q.question for q in view.questions] == ["Q1?"]
+    assert [e.payload.get("to") for e in bus.events if "to" in e.payload] == ["draft", "discovery"]
+
+
+async def test_discovery_failure_keeps_its_cause() -> None:
+    cause = RuntimeError("provider down")
+    agent, _, _, _ = make_agent([cause, cause])
+
+    with pytest.raises(DiscoveryFailedError) as raised:
+        await agent.start_project(REQUEST)
+
+    assert raised.value.__cause__ is cause
+
+
+@pytest.mark.parametrize(
+    "path", ["/home/me/repo", "C:\\Users\\me\\repo", "\\\\server\\share\\repo"]
+)
+def test_request_accepts_posix_and_windows_absolute_paths(path: str) -> None:
+    assert ProjectRequest.model_validate({**REQUEST.model_dump(), "repo_path": path}).repo_path
+
+
+@pytest.mark.parametrize("path", ["C:foo", "repo", "./repo"])
+def test_request_rejects_relative_paths(path: str) -> None:
+    with pytest.raises(ValueError):
+        ProjectRequest.model_validate({**REQUEST.model_dump(), "repo_path": path})

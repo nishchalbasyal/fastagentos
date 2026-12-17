@@ -38,24 +38,31 @@ class NewQuestion:
 
 
 class ProjectStore(Protocol):
-    async def create(self, record: ProjectRecord, session: AsyncSession | None) -> None: ...
+    async def create(self, record: ProjectRecord, session: AsyncSession | None = None) -> None: ...
 
     async def status(
-        self, project_id: uuid.UUID, session: AsyncSession | None, *, for_update: bool = False
+        self,
+        project_id: uuid.UUID,
+        session: AsyncSession | None = None,
+        *,
+        for_update: bool = False,
     ) -> ProjectStatus | None:
         """The Project's status, or None if it does not exist; `for_update` locks the row."""
         ...
 
     async def set_status(
-        self, project_id: uuid.UUID, status: ProjectStatus, session: AsyncSession | None
+        self, project_id: uuid.UUID, status: ProjectStatus, session: AsyncSession | None = None
     ) -> None: ...
 
     async def add_questions(
-        self, project_id: uuid.UUID, questions: Sequence[NewQuestion], session: AsyncSession | None
+        self,
+        project_id: uuid.UUID,
+        questions: Sequence[NewQuestion],
+        session: AsyncSession | None = None,
     ) -> None: ...
 
     async def record_answer(
-        self, project_id: uuid.UUID, answer: DiscoveryAnswer, session: AsyncSession | None
+        self, project_id: uuid.UUID, answer: DiscoveryAnswer, session: AsyncSession | None = None
     ) -> bool:
         """Store an answer or a skip, replacing an earlier one; False if no such question."""
         ...

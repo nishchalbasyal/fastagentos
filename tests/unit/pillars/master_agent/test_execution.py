@@ -394,3 +394,42 @@ async def test_conflict_triggers_re_dispatch_and_second_conflict_blocks() -> Non
     assert task.blocked_reason == "merge_conflict"
     assert task.conflict_count == 2
     assert any(e.type == "master.project.escalated" for e in bus2.events)
+
+
+async def test_workspace_creation_failure_after_conflict_blocks_and_escalates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent, _, bus, roster, repo, _, _, project_id = await make_executing_agent(
+        plan_payload_value=plan_payload(),
+        worker_results=[worker_result(), worker_result()],
+        integrations=[
+            IntegrationResult(status="conflicted", conflicts=("src/a.py",)),
+            IntegrationResult(status="integrated", commit="c" * 40),
+        ],
+    )
+    original = repo.create_workspace
+    calls = 0
+
+    async def fail_second(
+        project: uuid.UUID, task_id: uuid.UUID, write_paths: list[str]
+    ) -> Workspace:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise ValueError("Task branch already exists")
+        return await original(project, task_id, write_paths)
+
+    monkeypatch.setattr(repo, "create_workspace", fail_second)
+    first = await agent.tick(project_id)
+    assert first.retried and not first.blocked
+
+    second = await agent.tick(project_id)
+
+    assert second.blocked == (first.retried[0],)
+    assert second.escalated is True
+    task = (await agent.plan_view(project_id)).tasks[0]
+    assert task.status == "blocked"
+    assert task.blocked_reason == "merge_conflict"
+    assert task.conflict_count == 1
+    assert len(roster.released) == 2
+    assert any(e.type == "master.project.escalated" for e in bus.events)

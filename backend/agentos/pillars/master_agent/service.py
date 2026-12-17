@@ -808,9 +808,31 @@ class MasterAgentService:
             if task.workspace_id is not None:
                 workspace_id = task.workspace_id
             else:
-                workspace = await self.execution_repo.create_workspace(
-                    project_id, task.task_id, list(task.write_paths)
-                )
+                try:
+                    workspace = await self.execution_repo.create_workspace(
+                        project_id, task.task_id, list(task.write_paths)
+                    )
+                except Exception as error:
+                    reason_text = f"could not create Worktree: {type(error).__name__}"
+                    blocked_reason = (
+                        "merge_conflict" if task.conflict_count > 0 else "workspace_unavailable"
+                    )
+                    async with self.bus.transaction() as tx:
+                        failed_workspace = await self._task_state_event(
+                            tx,
+                            project_id,
+                            task,
+                            "blocked",
+                            reason_text,
+                            blocked_reason=blocked_reason,
+                        )
+                        await self.store.save_task(failed_workspace, tx.session)
+                    tasks_by_id[task.task_id] = failed_workspace
+                    blocked.append(task.task_id)
+                    await self.roster_manager.release(instance_id)
+                    await self._record_escalation(project_id, reason_text)
+                    escalated = True
+                    continue
                 workspace_id = workspace.id
             try:
                 worker = await self.roster_manager.worker_spec(instance_id, task.task_id)

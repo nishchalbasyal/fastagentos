@@ -448,3 +448,24 @@ def test_v1alpha1_without_legacy_runtime_is_rejected(tmp_path: Path) -> None:
         match=re.escape("compatibility.runtime"),
     ):
         package_api.validate_package(package, agentos_version="0.1.0")
+
+
+def test_v1alpha1_requires_default_workflow(tmp_path: Path) -> None:
+    package_api = _package_api()
+    package = _copy_reference_package(tmp_path)
+    agent_path = package / "agent.yaml"
+    agent_path.write_text(
+        agent_path.read_text(encoding="utf-8").replace(
+            "workflows:\n  default: implement-ui-task\n",
+            "",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    _refresh_checksums(package)
+
+    with pytest.raises(
+        package_api.PackageValidationError,
+        match=re.escape("agent.yaml: a default workflow is required for v1alpha1"),
+    ):
+        package_api.validate_package(package, agentos_version="0.1.0")

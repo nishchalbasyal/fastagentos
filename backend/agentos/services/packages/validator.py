@@ -576,6 +576,8 @@ def _validate_package_documents(
     )
     if agent.role != manifest.role:
         raise PackageValidationError(f"{agent_path}: role does not match manifest")
+    if manifest.apiVersion == "agentos/package/v1alpha1" and agent.workflows.default is None:
+        raise PackageValidationError(f"{agent_path}: a default workflow is required for v1alpha1")
     for tool in (*agent.tools.required, *agent.tools.optional):
         permission_scope = _TOOL_PERMISSION_SCOPES.get(tool)
         if permission_scope == "filesystem.read" and not permissions.filesystem.read:

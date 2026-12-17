@@ -169,7 +169,19 @@ class RepoManagerService:
             or _SLUG_PATTERN.fullmatch(slug) is None
         ):
             raise ValueError("Stored integration branch has an invalid format.")
-        branch = f"agentos/{slug}/task-{task_id.hex[-12:]}"
+        existing = [
+            workspace
+            for workspace in await self.store.workspaces_for_repository(repository.id)
+            if workspace.task_id == task_id
+        ]
+        if any(workspace.status == "active" for workspace in existing):
+            raise ValueError(f"Task {task_id} already has an active Workspace.")
+        attempt = len(existing) + 1
+        branch = (
+            f"agentos/{slug}/task-{task_id.hex[-12:]}"
+            if attempt == 1
+            else f"agentos/{slug}/task-{task_id.hex[-12:]}-{attempt}"
+        )
         branch_ref = f"refs/heads/{branch}"
         integration_ref = f"refs/heads/{repository.integration_branch}"
         if self._ref_exists(repository.path, branch_ref):
@@ -180,7 +192,7 @@ class RepoManagerService:
                 repository.path, ["rev-parse", "--verify", "--end-of-options", integration_ref]
             )
         ).strip()
-        workspace_path = _new_workspace_path(self.workspaces_root, project_id, task_id)
+        workspace_path = _new_workspace_path(self.workspaces_root, project_id, task_id, attempt)
 
         try:
             self.git.run(
@@ -779,8 +791,11 @@ def _canonical_path(path: Path) -> Path:
     return path.resolve()
 
 
-def _new_workspace_path(workspaces_root: Path, project_id: uuid.UUID, task_id: uuid.UUID) -> Path:
-    workspace_path = workspaces_root.resolve() / str(project_id) / str(task_id)
+def _new_workspace_path(
+    workspaces_root: Path, project_id: uuid.UUID, task_id: uuid.UUID, attempt: int = 1
+) -> Path:
+    name = str(task_id) if attempt == 1 else f"{task_id}-{attempt}"
+    workspace_path = workspaces_root.resolve() / str(project_id) / name
     if workspace_path.exists():
         raise ValueError(f"Worktree path {workspace_path} already exists.")
     workspace_path.parent.mkdir(parents=True, exist_ok=True)

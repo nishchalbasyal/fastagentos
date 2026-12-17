@@ -77,6 +77,7 @@ class _ConflictRuntime:
         self.capabilities: RuntimeCapabilities = template.capabilities
         self.requests: list[RuntimeRequest] = []
         self.conflict_made = False
+        self.worker_runs = 0
 
     def _result(self, request: RuntimeRequest) -> RuntimeResult:
         if "Before anyone plans or writes code" in request.system_prompt:
@@ -97,12 +98,14 @@ class _ConflictRuntime:
                 cost_usd=Decimal("0.01"),
                 turns=1,
             )
+        self.worker_runs += 1
         worktrees = [path for path in self.workspaces_root.glob("*/*") if path.is_dir()]
         assert worktrees, "worker Session has no active Worktree"
+        content = "from worker\n" if self.worker_runs == 1 else "from resolved\n"
         for worktree in worktrees:
             path = worktree / "src" / "shared.py"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("from worker\n", encoding="utf-8")
+            path.write_text(content, encoding="utf-8")
         if not self.conflict_made:
             self.conflict_made = True
             refs = fixture_git(
@@ -195,7 +198,7 @@ def _config(url: str) -> Config:
 
 
 @pytest.mark.integration
-async def test_real_repo_manager_conflict_redispatch_blocks_and_escalates(
+async def test_real_repo_manager_conflict_redispatch_retries_with_new_workspace(
     fresh_db_url: str, tmp_path: Path
 ) -> None:
     command.upgrade(_config(fresh_db_url), "head")
@@ -307,35 +310,51 @@ async def test_real_repo_manager_conflict_redispatch_blocks_and_escalates(
 
         second = await agent.tick(project_id)
 
-        assert second.blocked == (task.task_id,)
-        assert second.escalated is True
-        blocked = (await agent.plan_view(project_id)).tasks[0]
-        assert blocked.status == "blocked"
-        assert blocked.blocked_reason == "merge_conflict"
-        assert blocked.conflict_count == 1
+        assert second.completed == (task.task_id,)
+        assert second.blocked == ()
+        assert second.escalated is False
+        final = await agent.plan_view(project_id)
+        assert final.tasks[0].status == "done"
+        assert final.tasks[0].attempt == 2
+        assert final.tasks[0].conflict_count == 1
+        assert final.tasks[0].completed_at is not None
+        final_view = await agent.project_view(project_id)
+        assert final_view.status == "reviewing"
         assert roster.released == [_INSTANCE_ID, _INSTANCE_ID]
-        assert len(runtime.requests) == 3  # discovery, planning and one worker Session
+        assert len(runtime.requests) == 4  # discovery, planning and two worker Sessions
+        integration = f"agentos/{final_view.slug}/integration"
+        assert fixture_git(repo_path, "show", f"{integration}:src/shared.py") == b"from resolved\n"
         async with factory() as session:
             task_row = await session.get(TaskRow, task.task_id)
+            workspace_rows = list(
+                await session.scalars(
+                    select(WorkspaceRow)
+                    .where(WorkspaceRow.task_id == task.task_id)
+                    .order_by(WorkspaceRow.created_at, WorkspaceRow.id)
+                )
+            )
             events = list(
                 await session.scalars(
                     select(EventRow).where(EventRow.project_id == project_id).order_by(EventRow.id)
                 )
             )
-        assert task_row is not None and task_row.status == "blocked"
-        assert task_row.blocked_reason == "merge_conflict"
-        escalations = [event for event in events if event.type == "master.project.escalated"]
-        assert any(
-            isinstance(event.payload.get("reason"), str)
-            and "could not create Worktree: ValueError" in str(event.payload.get("reason"))
-            for event in escalations
-        )
+        assert task_row is not None and task_row.status == "done"
+        assert task_row.attempt == 2
+        assert len(workspace_rows) == 2
+        short = task.task_id.hex[-12:]
+        assert {row.branch for row in workspace_rows} == {
+            f"agentos/{final_view.slug}/task-{short}",
+            f"agentos/{final_view.slug}/task-{short}-2",
+        }
+        assert sorted(row.status for row in workspace_rows) == ["conflicted", "removed"]
+        assert sum(event.type == "master.task.dispatched" for event in events) == 2
         assert (
             sum(
-                event.type == "master.task.dispatched" and event.task_id == task.task_id
+                event.type == "master.task.state_changed" and event.payload.get("to") == "done"
                 for event in events
             )
             == 1
         )
+        assert not any(event.type == "master.project.escalated" for event in events)
     finally:
         await engine.dispose()

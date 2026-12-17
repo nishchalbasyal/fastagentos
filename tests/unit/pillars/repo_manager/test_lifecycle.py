@@ -238,3 +238,43 @@ def test_write_paths_reject_unsafe_syntax(tmp_path: Path, path: str) -> None:
 
     assert fixture_git(repo, "show-ref") == before_refs
     assert_no_markers(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_create_workspace_second_attempt_after_conflict(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    repo = hostile_repo(tmp_path)
+    store = InMemoryRepoStore()
+    service = make_service(tmp_path, store=store)
+    await service.prepare(PROJECT_ID, repo, "main", "demo")
+    task_id = uuid.UUID("44444444-4444-7444-8444-444444444444")
+    first = await service.create_workspace(PROJECT_ID, task_id, ["src"])
+    store.workspaces[first.id] = replace(first, status="conflicted")
+
+    second = await service.create_workspace(PROJECT_ID, task_id, ["src"])
+
+    assert second.id != first.id
+    assert second.branch == f"agentos/demo/task-{task_id.hex[-12:]}-2"
+    assert second.path == tmp_path / "workspaces" / str(PROJECT_ID) / f"{task_id}-2"
+    assert first.path.exists() and second.path.exists()
+    assert second.base_commit == first.base_commit
+    assert (
+        fixture_git(second.path, "symbolic-ref", "--short", "HEAD").decode().strip()
+        == second.branch
+    )
+    assert_no_markers(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_create_workspace_refuses_second_attempt_while_one_is_active(tmp_path: Path) -> None:
+    repo = hostile_repo(tmp_path)
+    service = make_service(tmp_path)
+    await service.prepare(PROJECT_ID, repo, "main", "demo")
+    task_id = uuid.UUID("55555555-5555-7555-8555-555555555555")
+    await service.create_workspace(PROJECT_ID, task_id, ["src"])
+
+    with pytest.raises(ValueError, match="active Workspace"):
+        await service.create_workspace(PROJECT_ID, task_id, ["src"])
+
+    assert_no_markers(tmp_path)

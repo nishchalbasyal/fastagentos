@@ -97,9 +97,9 @@ Indexes: `UNIQUE (project_id, ordinal)`, which serves listing the questions in o
 
 ### `project_plans`
 
-Class **P**. Versioned; rows are never updated after `approved`, except to set `superseded`.
+Class **P**. Versioned; rows are never updated after `approved`, except to set `superseded` and to stamp the two provisioning times once.
 
-Created by revision `0009` (M2.6, #63).
+Created by revision `0009` (M2.6, #63); the provisioning times by revision `0011`.
 
 | Column | Type | Null | Default / rule |
 |---|---|---|---|
@@ -115,6 +115,8 @@ Created by revision `0009` (M2.6, #63).
 | `created_by_session_id` | uuid | yes | FK → sessions ON DELETE SET NULL |
 | `decided_at` | timestamptz | yes | |
 | `decision_note` | text | yes | |
+| `workforce_recruited_at` | timestamptz | yes | set when the approved roster's Specialists were recruited; `NULL` means `tick()` retries it |
+| `repository_prepared_at` | timestamptz | yes | set when the Repo Manager prepared the integration branch; `NULL` means `tick()` retries it |
 | `created_at` | timestamptz | no | |
 
 Indexes: `UNIQUE (project_id, version)`; **partial unique** `(project_id) WHERE status = 'approved'`, which enforces exactly one approved plan per project.
@@ -164,6 +166,7 @@ Class **P**. The durable work queue. Created by revision `0009`.
 | `workspace_id` | uuid | yes | FK → workspaces ON DELETE SET NULL |
 | `session_id` | uuid | yes | FK → sessions ON DELETE SET NULL |
 | `ready_at`, `started_at`, `completed_at` | timestamptz | yes | |
+| `review_findings` | text[] | no | `'{}'`; the previous attempt's findings, given to the next attempt (revision `0011`) |
 | `created_at`, `updated_at` | timestamptz | no | |
 
 Indexes:

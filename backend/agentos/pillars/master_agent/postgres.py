@@ -1,13 +1,14 @@
 """PostgreSQL storage for Projects and their discovery questions."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime
 from decimal import Decimal
 from typing import cast
 
 from pydantic import JsonValue, TypeAdapter
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agentos.infrastructure.storage.postgres.models import (
@@ -29,14 +30,22 @@ from agentos.pillars.master_agent.interface import (
     ProjectStatus,
     ProjectView,
     QuestionState,
+    TaskChangedError,
     TaskStatus,
     TaskView,
 )
-from agentos.pillars.master_agent.store import NewPlan, NewQuestion, ProjectRecord
+from agentos.pillars.master_agent.store import (
+    NewPlan,
+    NewQuestion,
+    ProjectRecord,
+    ProvisioningStep,
+)
 from agentos.pillars.multi_agent_manager.interface import TaskAssignmentContext
 
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROSTER = TypeAdapter(PlanRosterView)
+# Advisory lock namespace for tick(); the MultiAgent Manager's assignment lock uses 0x4D324D33.
+_TICK_LOCK_KEY = 0x4D324D36
 
 
 def _question_view(row: DiscoveryQuestionRow) -> DiscoveryQuestionView:
@@ -318,6 +327,8 @@ class PostgresProjectStore:
             created_by_session_id=row.created_by_session_id,
             decided_at=row.decided_at,
             decision_note=row.decision_note,
+            workforce_recruited_at=row.workforce_recruited_at,
+            repository_prepared_at=row.repository_prepared_at,
         )
 
     async def _dependency_keys(
@@ -396,6 +407,52 @@ class PostgresProjectStore:
             .values(status=status, decision_note=decision_note, decided_at=decided_at)
         )
 
+    async def mark_provisioned(
+        self,
+        plan_id: uuid.UUID,
+        step: ProvisioningStep,
+        at: datetime,
+        session: AsyncSession | None = None,
+    ) -> None:
+        if session is None:
+            async with self._session_factory() as owned, owned.begin():
+                await self.mark_provisioned(plan_id, step, at, owned)
+            return
+        values = (
+            {"workforce_recruited_at": at}
+            if step == "workforce"
+            else {"repository_prepared_at": at}
+        )
+        await session.execute(
+            update(ProjectPlanRow).where(ProjectPlanRow.id == plan_id).values(**values)
+        )
+
+    @asynccontextmanager
+    async def tick_lock(self, project_id: uuid.UUID) -> AsyncIterator[bool]:
+        """A session-level advisory lock on one connection kept for the whole tick.
+
+        AUTOCOMMIT keeps no transaction open while the tick waits on Sessions; the lock ends
+        with `pg_advisory_unlock`, or with the connection if the process dies.
+        """
+        async with self._session_factory() as session:
+            connection = await session.connection(
+                execution_options={"isolation_level": "AUTOCOMMIT"}
+            )
+            params = {"lock_key": _TICK_LOCK_KEY, "project_id": str(project_id)}
+            acquired = bool(
+                await connection.scalar(
+                    text("SELECT pg_try_advisory_lock(:lock_key, hashtext(:project_id))"), params
+                )
+            )
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    await connection.execute(
+                        text("SELECT pg_advisory_unlock(:lock_key, hashtext(:project_id))"),
+                        params,
+                    )
+
     async def task(
         self, task_id: uuid.UUID, session: AsyncSession | None = None
     ) -> TaskView | None:
@@ -408,14 +465,27 @@ class PostgresProjectStore:
         dependencies = await self._dependency_keys(session, [row.id])
         return _task_view(row, dependencies.get(row.id, ()))
 
-    async def save_task(self, task: TaskView, session: AsyncSession | None = None) -> None:
+    async def save_task(
+        self,
+        task: TaskView,
+        session: AsyncSession | None = None,
+        *,
+        expected_status: TaskStatus | None = None,
+    ) -> None:
         if session is None:
             async with self._session_factory() as owned, owned.begin():
-                await self.save_task(task, owned)
+                await self.save_task(task, owned, expected_status=expected_status)
             return
-        row = await session.get(TaskRow, task.task_id)
+        row = await session.get(
+            TaskRow,
+            task.task_id,
+            with_for_update=expected_status is not None,
+            populate_existing=True,
+        )
         if row is None:
             raise LookupError(f"No Task {task.task_id}.")
+        if expected_status is not None and row.status != expected_status:
+            raise TaskChangedError(task.task_id, expected_status, row.status)
         row.title = task.title
         row.description = task.description
         row.role = task.role
@@ -439,6 +509,7 @@ class PostgresProjectStore:
         row.ready_at = task.ready_at
         row.started_at = task.started_at
         row.completed_at = task.completed_at
+        row.review_findings = list(task.review_findings)
         row.updated_at = func.now()
         await session.execute(
             delete(TaskDependencyRow).where(TaskDependencyRow.task_id == task.task_id)
@@ -518,6 +589,7 @@ def _task_view(row: TaskRow, depends_on: tuple[str, ...]) -> TaskView:
         ready_at=row.ready_at,
         started_at=row.started_at,
         completed_at=row.completed_at,
+        review_findings=tuple(row.review_findings),
     )
 
 

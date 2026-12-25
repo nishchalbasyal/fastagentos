@@ -8,17 +8,22 @@ questions; code validates them before they are stored.
 import re
 import unicodedata
 import uuid
+from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from decimal import Decimal
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final, NoReturn, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentos.core.clock import utc_now
 from agentos.core.ids import new_id
 from agentos.infrastructure.events.model import Event
-from agentos.pillars.feedback_agent.interface import EvaluationRequest, EvaluationResult
+from agentos.pillars.feedback_agent.interface import (
+    EvaluationRequest,
+    EvaluationResult,
+    Finding,
+)
 from agentos.pillars.master_agent.approval import (
     apply_task_edit,
     draft_from_plan_view,
@@ -61,7 +66,9 @@ from agentos.pillars.master_agent.interface import (
     ProjectRequest,
     ProjectStatus,
     ProjectView,
+    ProvisioningFailedError,
     RepositoryNotReadyError,
+    TaskChangedError,
     TaskEdit,
     TaskNotFoundError,
     TaskStatus,
@@ -115,6 +122,10 @@ PROJECT_ESCALATED: Final = "master.project.escalated"
 TASK_EDITED: Final = "master.plan.task_edited"
 TASK_REMOVED: Final = "master.plan.task_removed"
 SPECIALIST_REJECTED: Final = "master.plan.specialist_rejected"
+ANOTHER_TICK: Final = "another tick is running for this Project"
+_MAX_FINDINGS: Final = 20
+# Finding statuses that ask nothing of the next attempt.
+_SETTLED_FINDINGS: Final = frozenset({"met", "passed", "info"})
 _DISCOVERY_ATTEMPTS: Final = 2
 _SLUG_MAX: Final = 40
 
@@ -196,6 +207,21 @@ def _state_event(
         project_id=project_id,
         payload={"from": current, "to": target, "reason": reason},
     )
+
+
+def _finding_lines(findings: Sequence[Finding]) -> tuple[str, ...]:
+    """The findings a next attempt must act on, one line each; passes and notes are dropped."""
+    lines: list[str] = []
+    for finding in findings:
+        if finding.status in _SETTLED_FINDINGS:
+            continue
+        where = finding.criterion or (
+            f"{finding.file}:{finding.line}" if finding.file and finding.line else finding.file
+        )
+        line = f"{where}: {finding.detail}" if where else finding.detail
+        if line not in lines:
+            lines.append(line)
+    return tuple(lines[:_MAX_FINDINGS])
 
 
 def _repository_problem(inspection: RepoInspection) -> str | None:
@@ -663,26 +689,11 @@ class MasterAgentService:
             )
         if decision == "reject":
             return None
-        if self.roster_manager is not None and roster is not None:
-            approved_roster = ApprovedTaskRoster(
-                entries=tuple(
-                    TaskRosterEntry(
-                        task_id=entry.task_id,
-                        agent_version_id=entry.agent_version_id,
-                        role=entry.role,
-                        capabilities=entry.capabilities,
-                        uncovered_capabilities=entry.uncovered_capabilities,
-                        permissions=entry.permissions,
-                    )
-                    for entry in roster.entries
-                ),
-                project_max_concurrency=view.max_concurrency or 3,
-            )
-            await self.roster_manager.recruit_task_roster(project_id, approved_roster)
-        if self.repo_preparer is not None:
-            await self.repo_preparer.prepare(
-                project_id, Path(view.repo_path), view.base_branch, view.slug
-            )
+        approved_plan = await self.store.plan(project_id)
+        if approved_plan is None:
+            raise PlanNotFoundError(f"Project {project_id} has no Plan.")
+        # The approval is committed; a failure here escalates and tick() retries the step.
+        await self._provision(project_id, approved_plan, view)
         return await self.approval_record(project_id)
 
     async def approval_record(self, project_id: ProjectId) -> ApprovalRecord | None:
@@ -706,7 +717,20 @@ class MasterAgentService:
         )
 
     async def tick(self, project_id: ProjectId) -> TickResult:
-        """One deterministic scheduling step: promote, dispatch, evaluate and integrate."""
+        """One deterministic scheduling step: promote, dispatch, evaluate and integrate.
+
+        Only one tick runs per Project at a time; a second caller returns at once.
+        """
+        async with self.store.tick_lock(project_id) as acquired:
+            if not acquired:
+                return TickResult(
+                    project_id=project_id,
+                    project_status=(await self._view(project_id)).status,
+                    reason=ANOTHER_TICK,
+                )
+            return await self._tick(project_id)
+
+    async def _tick(self, project_id: ProjectId) -> TickResult:
         view = await self._view(project_id)
         if view.status != "executing":
             return TickResult(
@@ -735,6 +759,15 @@ class MasterAgentService:
                 project_status=view.status,
                 reason="the Plan is not approved",
             )
+        try:
+            await self._provision(project_id, plan, view)
+        except ProvisioningFailedError as error:
+            return TickResult(
+                project_id=project_id,
+                project_status=view.status,
+                escalated=True,
+                reason=f"provisioning failed: {error.step}",
+            )
         tasks = list(plan.tasks)
         now = utc_now()
         # Promote pending Tasks whose dependencies are all done.
@@ -751,7 +784,6 @@ class MasterAgentService:
                         "dependencies done" if task.depends_on else "no dependencies",
                         ready_at=now,
                     )
-                    await self.store.save_task(promoted, tx.session)
                     updated_tasks.append(promoted)
                 else:
                     updated_tasks.append(task)
@@ -765,306 +797,321 @@ class MasterAgentService:
         blocked: list[uuid.UUID] = []
         escalated = False
         for candidate in candidates:
-            task = tasks_by_id[candidate.task_id]
-            if task.status != "ready":
-                continue
-            view = await self._view(project_id)
-            if view.spent_usd >= view.budget_usd:
-                await self._escalate(project_id, "project budget reached")
-                escalated = True
-                break
-            assignment = await self.roster_manager.assign(task.task_id)
-            if assignment.decision in {"queue", "reduce"}:
-                break
-            if assignment.decision == "reject":
-                async with self.bus.transaction() as tx:
-                    rejected = await self._task_state_event(
-                        tx,
-                        project_id,
-                        task,
-                        "blocked",
-                        assignment.reason,
-                        blocked_reason=assignment.reason,
-                    )
-                    await self.store.save_task(rejected, tx.session)
-                tasks_by_id[task.task_id] = rejected
-                blocked.append(task.task_id)
-                continue
-            if assignment.agent_instance_id is None:
-                async with self.bus.transaction() as tx:
-                    rejected = await self._task_state_event(
-                        tx,
-                        project_id,
-                        task,
-                        "blocked",
-                        "assignment launched without a Specialist",
-                        blocked_reason="no_specialist",
-                    )
-                    await self.store.save_task(rejected, tx.session)
-                tasks_by_id[task.task_id] = rejected
-                blocked.append(task.task_id)
-                continue
-            instance_id = assignment.agent_instance_id
-            if task.workspace_id is not None:
-                workspace_id = task.workspace_id
-            else:
-                try:
-                    workspace = await self.execution_repo.create_workspace(
-                        project_id, task.task_id, list(task.write_paths)
-                    )
-                except Exception as error:
-                    reason_text = f"could not create Worktree: {type(error).__name__}"
-                    blocked_reason = (
-                        "merge_conflict" if task.conflict_count > 0 else "workspace_unavailable"
-                    )
+            try:
+                task = tasks_by_id[candidate.task_id]
+                if task.status != "ready":
+                    continue
+                view = await self._view(project_id)
+                if view.spent_usd >= view.budget_usd:
+                    await self._escalate(project_id, "project budget reached")
+                    escalated = True
+                    break
+                assignment = await self.roster_manager.assign(task.task_id)
+                if assignment.decision in {"queue", "reduce"}:
+                    break
+                if assignment.decision == "reject":
                     async with self.bus.transaction() as tx:
-                        failed_workspace = await self._task_state_event(
+                        rejected = await self._task_state_event(
                             tx,
                             project_id,
                             task,
                             "blocked",
-                            reason_text,
-                            blocked_reason=blocked_reason,
+                            assignment.reason,
+                            blocked_reason=assignment.reason,
                         )
-                        await self.store.save_task(failed_workspace, tx.session)
-                    tasks_by_id[task.task_id] = failed_workspace
+                    tasks_by_id[task.task_id] = rejected
+                    blocked.append(task.task_id)
+                    continue
+                if assignment.agent_instance_id is None:
+                    async with self.bus.transaction() as tx:
+                        rejected = await self._task_state_event(
+                            tx,
+                            project_id,
+                            task,
+                            "blocked",
+                            "assignment launched without a Specialist",
+                            blocked_reason="no_specialist",
+                        )
+                    tasks_by_id[task.task_id] = rejected
+                    blocked.append(task.task_id)
+                    continue
+                instance_id = assignment.agent_instance_id
+                if task.workspace_id is not None:
+                    workspace_id = task.workspace_id
+                else:
+                    try:
+                        workspace = await self.execution_repo.create_workspace(
+                            project_id, task.task_id, list(task.write_paths)
+                        )
+                    except Exception as error:
+                        reason_text = f"could not create Worktree: {type(error).__name__}"
+                        blocked_reason = (
+                            "merge_conflict" if task.conflict_count > 0 else "workspace_unavailable"
+                        )
+                        async with self.bus.transaction() as tx:
+                            failed_workspace = await self._task_state_event(
+                                tx,
+                                project_id,
+                                task,
+                                "blocked",
+                                reason_text,
+                                blocked_reason=blocked_reason,
+                            )
+                        tasks_by_id[task.task_id] = failed_workspace
+                        blocked.append(task.task_id)
+                        await self.roster_manager.release(instance_id)
+                        await self._record_escalation(project_id, reason_text)
+                        escalated = True
+                        continue
+                    workspace_id = workspace.id
+                try:
+                    worker = await self.roster_manager.worker_spec(instance_id, task.task_id)
+                    session = await self.sessions.start(
+                        SessionSpec(
+                            project_id=project_id,
+                            task_id=task.task_id,
+                            agent_instance_id=instance_id,
+                            role="worker",
+                            prompt=build_worker_prompt(task, task.review_findings),
+                            system_prompt=worker.system_prompt,
+                            model=worker.model,
+                            max_turns=self.worker_max_turns,
+                            budget_usd=self._worker_budget(task, view),
+                            timeout_s=self.worker_timeout_s,
+                            workspace_id=workspace_id,
+                        )
+                    )
+                except Exception:
+                    await self.roster_manager.release(instance_id)
+                    raise
+                check_task_transition(task.status, "running")
+                running_task = task.model_copy(
+                    update={
+                        "status": "running",
+                        "attempt": task.attempt + 1,
+                        "started_at": utc_now(),
+                        "agent_instance_id": instance_id,
+                        "workspace_id": workspace_id,
+                        "session_id": session.session_id,
+                        "blocked_reason": None,
+                    }
+                )
+                async with self.bus.transaction() as tx:
+                    # Save the Task before recording events: its session_id foreign key waits on
+                    # the Session row, which the Session Manager may still be updating.
+                    await self.store.save_task(running_task, tx.session, expected_status="ready")
+                    await tx.record(
+                        Event(
+                            type=TASK_STATE_CHANGED,
+                            actor=ACTOR,
+                            project_id=project_id,
+                            task_id=task.task_id,
+                            payload={
+                                "task_id": str(task.task_id),
+                                "from": task.status,
+                                "to": "running",
+                                "reason": "dispatched to Specialist",
+                            },
+                        )
+                    )
+                    await tx.record(
+                        Event(
+                            type=TASK_DISPATCHED,
+                            actor=ACTOR,
+                            project_id=project_id,
+                            task_id=task.task_id,
+                            agent_instance_id=instance_id,
+                            session_id=session.session_id,
+                            payload={
+                                "task_id": str(task.task_id),
+                                "session_id": str(session.session_id),
+                                "agent_instance_id": str(instance_id),
+                            },
+                        )
+                    )
+                tasks_by_id[task.task_id] = running_task
+                dispatched.append(task.task_id)
+                result = await self.sessions.wait(session.session_id)
+                new_spent = await self.store.add_spent(project_id, result.cost_usd)
+                current = await self.store.task(task.task_id)
+                if (
+                    current is None
+                    or current.status != "running"
+                    or current.session_id != session.session_id
+                ):
+                    # Someone else settled this attempt while it ran (on_event, on a Session
+                    # failure): leave their decision and its Specialist release in place.
+                    if current is not None:
+                        tasks_by_id[task.task_id] = current
+                    if new_spent >= view.budget_usd:
+                        await self._escalate(project_id, "project budget reached")
+                        escalated = True
+                        break
+                    continue
+                if result.status != "completed":
+                    reason = result.failure_reason or result.status
+                    async with self.bus.transaction() as tx:
+                        failed = await self._task_state_event(
+                            tx,
+                            project_id,
+                            running_task,
+                            "blocked",
+                            f"session {result.status}",
+                            blocked_reason=reason,
+                            session_id=None,
+                        )
+                    tasks_by_id[task.task_id] = failed
                     blocked.append(task.task_id)
                     await self.roster_manager.release(instance_id)
-                    await self._record_escalation(project_id, reason_text)
-                    escalated = True
+                    if result.status == "budget_exhausted":
+                        await self._record_escalation(project_id, "session budget exhausted")
+                    if new_spent >= view.budget_usd:
+                        await self._escalate(project_id, "project budget reached")
+                        escalated = True
+                        break
                     continue
-                workspace_id = workspace.id
-            try:
-                worker = await self.roster_manager.worker_spec(instance_id, task.task_id)
-                session = await self.sessions.start(
-                    SessionSpec(
-                        project_id=project_id,
-                        task_id=task.task_id,
-                        agent_instance_id=instance_id,
-                        role="worker",
-                        prompt=build_worker_prompt(task),
-                        system_prompt=worker.system_prompt,
-                        model=worker.model,
-                        max_turns=self.worker_max_turns,
-                        budget_usd=self._worker_budget(task),
-                        timeout_s=self.worker_timeout_s,
-                        workspace_id=workspace_id,
-                    )
+                commit = await self.execution_repo.snapshot(
+                    workspace_id, f"Task {task.key} attempt {running_task.attempt}"
                 )
-            except Exception:
-                await self.roster_manager.release(instance_id)
-                raise
-            check_task_transition(task.status, "running")
-            running_task = task.model_copy(
-                update={
-                    "status": "running",
-                    "attempt": task.attempt + 1,
-                    "started_at": utc_now(),
-                    "agent_instance_id": instance_id,
-                    "workspace_id": workspace_id,
-                    "session_id": session.session_id,
-                    "blocked_reason": None,
-                }
-            )
-            async with self.bus.transaction() as tx:
-                # Save the Task before recording events: its session_id foreign key waits on
-                # the Session row, which the Session Manager may still be updating.
-                await self.store.save_task(running_task, tx.session)
-                await tx.record(
-                    Event(
-                        type=TASK_STATE_CHANGED,
-                        actor=ACTOR,
-                        project_id=project_id,
-                        task_id=task.task_id,
-                        payload={
-                            "task_id": str(task.task_id),
-                            "from": task.status,
-                            "to": "running",
-                            "reason": "dispatched to Specialist",
-                        },
-                    )
-                )
-                await tx.record(
-                    Event(
-                        type=TASK_DISPATCHED,
-                        actor=ACTOR,
-                        project_id=project_id,
-                        task_id=task.task_id,
-                        agent_instance_id=instance_id,
-                        session_id=session.session_id,
-                        payload={
-                            "task_id": str(task.task_id),
-                            "session_id": str(session.session_id),
-                            "agent_instance_id": str(instance_id),
-                        },
-                    )
-                )
-            tasks_by_id[task.task_id] = running_task
-            dispatched.append(task.task_id)
-            result = await self.sessions.wait(session.session_id)
-            new_spent = await self.store.add_spent(project_id, result.cost_usd)
-            if result.status != "completed":
-                reason = result.failure_reason or result.status
+                if commit is None:
+                    async with self.bus.transaction() as tx:
+                        empty = await self._task_state_event(
+                            tx,
+                            project_id,
+                            running_task,
+                            "blocked",
+                            "session completed without changes",
+                            blocked_reason="no_changes",
+                            session_id=None,
+                        )
+                    tasks_by_id[task.task_id] = empty
+                    blocked.append(task.task_id)
+                    await self.roster_manager.release(instance_id)
+                    continue
                 async with self.bus.transaction() as tx:
-                    failed = await self._task_state_event(
+                    in_review = await self._task_state_event(
                         tx,
                         project_id,
                         running_task,
-                        "blocked",
-                        f"session {result.status}",
-                        blocked_reason=reason,
+                        "in_review",
+                        "session completed and snapshot committed",
                         session_id=None,
                     )
-                    await self.store.save_task(failed, tx.session)
-                tasks_by_id[task.task_id] = failed
-                blocked.append(task.task_id)
-                await self.roster_manager.release(instance_id)
-                if result.status == "budget_exhausted":
-                    await self._record_escalation(project_id, "session budget exhausted")
+                tasks_by_id[task.task_id] = in_review
+                evaluation = await self.feedback.evaluate(
+                    EvaluationRequest(
+                        project_id=project_id,
+                        task_id=task.task_id,
+                        workspace_id=workspace_id,
+                        agent_version_id=worker.agent_version_id,
+                        evaluated_commit=commit,
+                        acceptance_criteria=task.acceptance_criteria,
+                        checks=(),
+                        attempt=in_review.attempt,
+                    )
+                )
+                if evaluation.verdict == "pass":
+                    integration = await self.execution_repo.integrate(workspace_id)
+                    if integration.status == "integrated":
+                        async with self.bus.transaction() as tx:
+                            done = await self._task_state_event(
+                                tx,
+                                project_id,
+                                in_review,
+                                "done",
+                                "verdict pass and integrated",
+                                completed_at=utc_now(),
+                                blocked_reason=None,
+                                review_findings=(),
+                            )
+                        tasks_by_id[task.task_id] = done
+                        completed.append(task.task_id)
+                        await self.roster_manager.release(instance_id)
+                        await self.execution_repo.remove_workspace(workspace_id)
+                    elif integration.status == "conflicted":
+                        outcome = await self._handle_conflict(project_id, in_review, integration)
+                        tasks_by_id[task.task_id] = outcome
+                        if outcome.status == "blocked":
+                            blocked.append(task.task_id)
+                        else:
+                            retried.append(task.task_id)
+                        await self.roster_manager.release(instance_id)
+                    else:
+                        async with self.bus.transaction() as tx:
+                            failed_integration = await self._task_state_event(
+                                tx,
+                                project_id,
+                                in_review,
+                                "blocked",
+                                f"integration ended {integration.status}",
+                                blocked_reason="integration_failed",
+                            )
+                        tasks_by_id[task.task_id] = failed_integration
+                        blocked.append(task.task_id)
+                        await self.roster_manager.release(instance_id)
+                elif evaluation.verdict == "needs_changes":
+                    if in_review.review_cycles < in_review.max_review_cycles:
+                        async with self.bus.transaction() as tx:
+                            needs = await self._task_state_event(
+                                tx,
+                                project_id,
+                                in_review,
+                                "needs_changes",
+                                "evaluation requested changes",
+                                review_cycles=in_review.review_cycles + 1,
+                                review_findings=_finding_lines(evaluation.findings),
+                            )
+                            ready = await self._task_state_event(
+                                tx,
+                                project_id,
+                                needs,
+                                "ready",
+                                "re-dispatch after changes",
+                                ready_at=utc_now(),
+                            )
+                        tasks_by_id[task.task_id] = ready
+                        retried.append(task.task_id)
+                        await self.roster_manager.release(instance_id)
+                    else:
+                        async with self.bus.transaction() as tx:
+                            limited = await self._task_state_event(
+                                tx,
+                                project_id,
+                                in_review,
+                                "blocked",
+                                "review cycle limit reached",
+                                blocked_reason="max_review_cycles",
+                            )
+                        tasks_by_id[task.task_id] = limited
+                        blocked.append(task.task_id)
+                        await self.roster_manager.release(instance_id)
+                        await self._record_escalation(project_id, "review cycle limit reached")
+                else:
+                    reason = (
+                        "evaluation_failed" if evaluation.verdict == "fail" else "evaluation_error"
+                    )
+                    async with self.bus.transaction() as tx:
+                        stopped = await self._task_state_event(
+                            tx,
+                            project_id,
+                            in_review,
+                            "blocked",
+                            f"evaluation verdict {evaluation.verdict}",
+                            blocked_reason=reason,
+                        )
+                    tasks_by_id[task.task_id] = stopped
+                    blocked.append(task.task_id)
+                    await self.roster_manager.release(instance_id)
                 if new_spent >= view.budget_usd:
                     await self._escalate(project_id, "project budget reached")
                     escalated = True
                     break
+            except TaskChangedError:
+                # Another caller (on_event) moved the Task mid-attempt; its decision stands.
+                current = await self.store.task(candidate.task_id)
+                if current is not None:
+                    tasks_by_id[candidate.task_id] = current
                 continue
-            commit = await self.execution_repo.snapshot(
-                workspace_id, f"Task {task.key} attempt {running_task.attempt}"
-            )
-            if commit is None:
-                async with self.bus.transaction() as tx:
-                    empty = await self._task_state_event(
-                        tx,
-                        project_id,
-                        running_task,
-                        "blocked",
-                        "session completed without changes",
-                        blocked_reason="no_changes",
-                        session_id=None,
-                    )
-                    await self.store.save_task(empty, tx.session)
-                tasks_by_id[task.task_id] = empty
-                blocked.append(task.task_id)
-                await self.roster_manager.release(instance_id)
-                continue
-            async with self.bus.transaction() as tx:
-                in_review = await self._task_state_event(
-                    tx,
-                    project_id,
-                    running_task,
-                    "in_review",
-                    "session completed and snapshot committed",
-                    session_id=None,
-                )
-                await self.store.save_task(in_review, tx.session)
-            tasks_by_id[task.task_id] = in_review
-            evaluation = await self.feedback.evaluate(
-                EvaluationRequest(
-                    project_id=project_id,
-                    task_id=task.task_id,
-                    workspace_id=workspace_id,
-                    agent_version_id=worker.agent_version_id,
-                    evaluated_commit=commit,
-                    acceptance_criteria=task.acceptance_criteria,
-                    checks=(),
-                    attempt=in_review.attempt,
-                )
-            )
-            if evaluation.verdict == "pass":
-                integration = await self.execution_repo.integrate(workspace_id)
-                if integration.status == "integrated":
-                    async with self.bus.transaction() as tx:
-                        done = await self._task_state_event(
-                            tx,
-                            project_id,
-                            in_review,
-                            "done",
-                            "verdict pass and integrated",
-                            completed_at=utc_now(),
-                            blocked_reason=None,
-                        )
-                        await self.store.save_task(done, tx.session)
-                    tasks_by_id[task.task_id] = done
-                    completed.append(task.task_id)
-                    await self.roster_manager.release(instance_id)
-                    await self.execution_repo.remove_workspace(workspace_id)
-                elif integration.status == "conflicted":
-                    outcome = await self._handle_conflict(project_id, in_review, integration)
-                    tasks_by_id[task.task_id] = outcome
-                    if outcome.status == "blocked":
-                        blocked.append(task.task_id)
-                    else:
-                        retried.append(task.task_id)
-                    await self.roster_manager.release(instance_id)
-                else:
-                    async with self.bus.transaction() as tx:
-                        failed_integration = await self._task_state_event(
-                            tx,
-                            project_id,
-                            in_review,
-                            "blocked",
-                            f"integration ended {integration.status}",
-                            blocked_reason="integration_failed",
-                        )
-                        await self.store.save_task(failed_integration, tx.session)
-                    tasks_by_id[task.task_id] = failed_integration
-                    blocked.append(task.task_id)
-                    await self.roster_manager.release(instance_id)
-            elif evaluation.verdict == "needs_changes":
-                if in_review.review_cycles < in_review.max_review_cycles:
-                    async with self.bus.transaction() as tx:
-                        needs = await self._task_state_event(
-                            tx,
-                            project_id,
-                            in_review,
-                            "needs_changes",
-                            "evaluation requested changes",
-                            review_cycles=in_review.review_cycles + 1,
-                        )
-                        ready = await self._task_state_event(
-                            tx,
-                            project_id,
-                            needs,
-                            "ready",
-                            "re-dispatch after changes",
-                            ready_at=utc_now(),
-                        )
-                        await self.store.save_task(ready, tx.session)
-                    tasks_by_id[task.task_id] = ready
-                    retried.append(task.task_id)
-                    await self.roster_manager.release(instance_id)
-                else:
-                    async with self.bus.transaction() as tx:
-                        limited = await self._task_state_event(
-                            tx,
-                            project_id,
-                            in_review,
-                            "blocked",
-                            "review cycle limit reached",
-                            blocked_reason="max_review_cycles",
-                        )
-                        await self.store.save_task(limited, tx.session)
-                    tasks_by_id[task.task_id] = limited
-                    blocked.append(task.task_id)
-                    await self.roster_manager.release(instance_id)
-                    await self._record_escalation(project_id, "review cycle limit reached")
-            else:
-                reason = "evaluation_failed" if evaluation.verdict == "fail" else "evaluation_error"
-                async with self.bus.transaction() as tx:
-                    stopped = await self._task_state_event(
-                        tx,
-                        project_id,
-                        in_review,
-                        "blocked",
-                        f"evaluation verdict {evaluation.verdict}",
-                        blocked_reason=reason,
-                    )
-                    await self.store.save_task(stopped, tx.session)
-                tasks_by_id[task.task_id] = stopped
-                blocked.append(task.task_id)
-                await self.roster_manager.release(instance_id)
-            if new_spent >= view.budget_usd:
-                await self._escalate(project_id, "project budget reached")
-                escalated = True
-                break
         refreshed = await self.store.plan(project_id)
         view_after = await self._view(project_id)
         if (
@@ -1107,20 +1154,22 @@ class MasterAgentService:
             return
         raw_reason = event.payload.get("reason")
         reason = raw_reason if isinstance(raw_reason, str) and raw_reason else event.type
-        async with self.bus.transaction() as tx:
-            status = await self._locked_status(tx, event.project_id)
-            if status is None:
-                return
-            blocked = await self._task_state_event(
-                tx,
-                event.project_id,
-                task,
-                "blocked",
-                f"session event {event.type}",
-                blocked_reason=reason,
-                session_id=None,
-            )
-            await self.store.save_task(blocked, tx.session)
+        try:
+            async with self.bus.transaction() as tx:
+                status = await self._locked_status(tx, event.project_id)
+                if status is None:
+                    return
+                await self._task_state_event(
+                    tx,
+                    event.project_id,
+                    task,
+                    "blocked",
+                    f"session event {event.type}",
+                    blocked_reason=reason,
+                    session_id=None,
+                )
+        except TaskChangedError:
+            return  # tick() already settled this attempt.
         if task.agent_instance_id is not None and self.roster_manager is not None:
             await self.roster_manager.release(task.agent_instance_id)
 
@@ -1133,8 +1182,13 @@ class MasterAgentService:
         reason: str,
         **updates: object,
     ) -> TaskView:
+        """Move the Task, if its stored status is still `task.status`, and record the event.
+
+        Raises TaskChangedError, with nothing written, when another caller moved it first.
+        """
         check_task_transition(task.status, target)
         updated = task.model_copy(update={"status": target, **updates})
+        await self.store.save_task(updated, tx.session, expected_status=task.status)
         await tx.record(
             Event(
                 type=TASK_STATE_CHANGED,
@@ -1166,7 +1220,6 @@ class MasterAgentService:
                     blocked_reason="merge_conflict",
                     conflict_count=task.conflict_count + 1,
                 )
-                await self.store.save_task(blocked, tx.session)
             await self._record_escalation(project_id, "second merge conflict")
             return blocked
         async with self.bus.transaction() as tx:
@@ -1177,6 +1230,10 @@ class MasterAgentService:
                 "needs_changes",
                 f"merge conflict on {conflicts}",
                 conflict_count=task.conflict_count + 1,
+                review_findings=(
+                    f"merge conflict on {conflicts}: the integration branch changed these files "
+                    "since your attempt; redo the change on the current integration branch",
+                ),
             )
             ready = await self._task_state_event(
                 tx,
@@ -1187,7 +1244,6 @@ class MasterAgentService:
                 ready_at=utc_now(),
                 workspace_id=None,
             )
-            await self.store.save_task(ready, tx.session)
         return ready
 
     async def _escalate(self, project_id: ProjectId, reason: str) -> None:
@@ -1217,10 +1273,56 @@ class MasterAgentService:
                 )
             )
 
-    def _worker_budget(self, task: TaskView) -> Decimal:
-        if task.estimated_cost_usd > 0:
-            return task.estimated_cost_usd
-        return self.worker_budget_usd
+    async def _provision(self, project_id: ProjectId, plan: PlanView, view: ProjectView) -> None:
+        """Run each post-approval step that has not finished yet, once, and stamp it.
+
+        Recruiting and preparing are not idempotent in their Pillars, so the stamp on the
+        Plan is what makes a retry safe. A failure records an escalation and raises.
+        """
+        if (
+            plan.workforce_recruited_at is None
+            and self.roster_manager is not None
+            and plan.roster is not None
+        ):
+            approved_roster = ApprovedTaskRoster(
+                entries=tuple(
+                    TaskRosterEntry(
+                        task_id=entry.task_id,
+                        agent_version_id=entry.agent_version_id,
+                        role=entry.role,
+                        capabilities=entry.capabilities,
+                        uncovered_capabilities=entry.uncovered_capabilities,
+                        permissions=entry.permissions,
+                    )
+                    for entry in plan.roster.entries
+                ),
+                project_max_concurrency=view.max_concurrency or 3,
+            )
+            try:
+                await self.roster_manager.recruit_task_roster(project_id, approved_roster)
+            except Exception as error:
+                await self._provisioning_failed(project_id, "recruiting the Workforce", error)
+            await self.store.mark_provisioned(plan.plan_id, "workforce", utc_now())
+        if plan.repository_prepared_at is None and self.repo_preparer is not None:
+            try:
+                await self.repo_preparer.prepare(
+                    project_id, Path(view.repo_path), view.base_branch, view.slug
+                )
+            except Exception as error:
+                await self._provisioning_failed(project_id, "preparing the repository", error)
+            await self.store.mark_provisioned(plan.plan_id, "repository", utc_now())
+
+    async def _provisioning_failed(
+        self, project_id: ProjectId, step: str, error: Exception
+    ) -> NoReturn:
+        reason = f"{step} failed: {type(error).__name__}"
+        await self._record_escalation(project_id, reason)
+        raise ProvisioningFailedError(project_id, step, type(error).__name__) from error
+
+    def _worker_budget(self, task: TaskView, view: ProjectView) -> Decimal:
+        """The Task's estimate (or the default), never more than the Project has left."""
+        wanted = task.estimated_cost_usd if task.estimated_cost_usd > 0 else self.worker_budget_usd
+        return min(wanted, view.budget_usd - view.spent_usd)
 
     async def _propose_roster(
         self,

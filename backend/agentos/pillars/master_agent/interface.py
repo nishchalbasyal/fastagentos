@@ -117,6 +117,30 @@ class ApprovalBlockedError(Exception):
         )
 
 
+class ProvisioningFailedError(Exception):
+    """The Plan is approved, but recruiting its Workforce or preparing its repository failed.
+
+    The approval stands and the Project stays `executing`; an escalation is recorded, and the
+    next `tick()` retries only the step that failed before it dispatches any Task.
+    """
+
+    def __init__(self, project_id: uuid.UUID, step: str, reason: str) -> None:
+        super().__init__(f"Project {project_id}: {step} failed: {reason}")
+        self.project_id = project_id
+        self.step = step
+        self.reason = reason
+
+
+class TaskChangedError(Exception):
+    """A Task's stored status is no longer the one the caller read; nothing was saved."""
+
+    def __init__(self, task_id: uuid.UUID, expected: str, actual: str) -> None:
+        super().__init__(f"Task {task_id} is {actual!r}, not {expected!r}.")
+        self.task_id = task_id
+        self.expected = expected
+        self.actual = actual
+
+
 class ProjectRequest(BaseModel, frozen=True):
     name: str = Field(min_length=1, max_length=200)
     goal: str = Field(min_length=1)
@@ -244,6 +268,7 @@ class TaskView(BaseModel, frozen=True):
     max_review_cycles: int = 3
     conflict_count: int = 0
     attempt: int = 0
+    review_findings: tuple[str, ...] = ()
     agent_instance_id: uuid.UUID | None = None
     workspace_id: uuid.UUID | None = None
     session_id: uuid.UUID | None = None
@@ -282,6 +307,8 @@ class PlanView(BaseModel, frozen=True):
     created_by_session_id: uuid.UUID | None = None
     decided_at: datetime | None = None
     decision_note: str | None = None
+    workforce_recruited_at: datetime | None = None
+    repository_prepared_at: datetime | None = None
 
 
 class TaskEdit(BaseModel):

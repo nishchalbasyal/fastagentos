@@ -7,10 +7,11 @@ of the store's own, for reads.
 
 import uuid
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,8 +23,11 @@ from agentos.pillars.master_agent.interface import (
     PlanView,
     ProjectStatus,
     ProjectView,
+    TaskStatus,
     TaskView,
 )
+
+type ProvisioningStep = Literal["workforce", "repository"]
 
 
 @dataclass(frozen=True)
@@ -168,8 +172,32 @@ class ProjectStore(Protocol):
         self, task_id: uuid.UUID, session: AsyncSession | None = None
     ) -> TaskView | None: ...
 
-    async def save_task(self, task: TaskView, session: AsyncSession | None = None) -> None:
-        """Update an existing Task row and its dependencies by keys."""
+    async def save_task(
+        self,
+        task: TaskView,
+        session: AsyncSession | None = None,
+        *,
+        expected_status: TaskStatus | None = None,
+    ) -> None:
+        """Update an existing Task row and its dependencies by keys.
+
+        With `expected_status`, the row is locked first and TaskChangedError is raised, with
+        nothing written, if its stored status is another one (someone else moved the Task).
+        """
+        ...
+
+    async def mark_provisioned(
+        self,
+        plan_id: uuid.UUID,
+        step: ProvisioningStep,
+        at: datetime,
+        session: AsyncSession | None = None,
+    ) -> None:
+        """Record that one post-approval step of the Plan finished."""
+        ...
+
+    def tick_lock(self, project_id: uuid.UUID) -> AbstractAsyncContextManager[bool]:
+        """Hold the Project's scheduling lock; yields False, at once, if another holder has it."""
         ...
 
     async def delete_task(

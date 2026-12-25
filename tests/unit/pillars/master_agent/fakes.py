@@ -1,5 +1,6 @@
 """Test-local fakes for the Master Agent's collaborators."""
 
+import asyncio
 import uuid
 from collections import deque
 from collections.abc import AsyncIterator, Sequence
@@ -21,9 +22,16 @@ from agentos.pillars.master_agent.interface import (
     PlanView,
     ProjectStatus,
     ProjectView,
+    TaskChangedError,
+    TaskStatus,
     TaskView,
 )
-from agentos.pillars.master_agent.store import NewPlan, NewQuestion, ProjectRecord
+from agentos.pillars.master_agent.store import (
+    NewPlan,
+    NewQuestion,
+    ProjectRecord,
+    ProvisioningStep,
+)
 from agentos.pillars.repo_manager.interface import RepoInspection
 from agentos.pillars.session_manager.interface import SessionHandle, SessionResult, SessionSpec
 
@@ -102,6 +110,7 @@ class FakeStore:
         self.projects: dict[uuid.UUID, _Project] = {}
         self.plans: dict[uuid.UUID, PlanView] = {}
         self.spent: dict[uuid.UUID, Decimal] = {}
+        self._tick_locks: dict[uuid.UUID, asyncio.Lock] = {}
 
     async def create(self, record: ProjectRecord, session: object | None = None) -> None:
         self.projects[record.project_id] = _Project(record)
@@ -279,9 +288,18 @@ class FakeStore:
                     return task
         return None
 
-    async def save_task(self, task: TaskView, session: object | None = None) -> None:
+    async def save_task(
+        self,
+        task: TaskView,
+        session: object | None = None,
+        *,
+        expected_status: TaskStatus | None = None,
+    ) -> None:
         for plan_id, plan in list(self.plans.items()):
-            if any(item.task_id == task.task_id for item in plan.tasks):
+            stored = next((item for item in plan.tasks if item.task_id == task.task_id), None)
+            if stored is not None:
+                if expected_status is not None and stored.status != expected_status:
+                    raise TaskChangedError(task.task_id, expected_status, stored.status)
                 self.plans[plan_id] = plan.model_copy(
                     update={
                         "tasks": tuple(
@@ -291,6 +309,25 @@ class FakeStore:
                 )
                 return
         raise LookupError(f"No Task {task.task_id}.")
+
+    async def mark_provisioned(
+        self,
+        plan_id: uuid.UUID,
+        step: ProvisioningStep,
+        at: datetime,
+        session: object | None = None,
+    ) -> None:
+        field_name = "workforce_recruited_at" if step == "workforce" else "repository_prepared_at"
+        self.plans[plan_id] = self.plans[plan_id].model_copy(update={field_name: at})
+
+    @asynccontextmanager
+    async def tick_lock(self, project_id: uuid.UUID) -> AsyncIterator[bool]:
+        lock = self._tick_locks.setdefault(project_id, asyncio.Lock())
+        if lock.locked():
+            yield False
+            return
+        async with lock:
+            yield True
 
     async def delete_task(self, task_id: uuid.UUID, session: object | None = None) -> None:
         for plan_id, plan in list(self.plans.items()):

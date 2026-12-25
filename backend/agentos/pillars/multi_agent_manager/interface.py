@@ -17,6 +17,7 @@ class AgentDefinition(BaseModel, frozen=True):
     permissions: dict[str, JsonValue]
     description: str | None = None
     skills: tuple[dict[str, JsonValue], ...] = ()
+    capabilities: tuple[str, ...] = ()
 
 
 class VersionSource(BaseModel, frozen=True):
@@ -33,6 +34,50 @@ class RoleRequirement(BaseModel, frozen=True):
 class RosterProposal(BaseModel, frozen=True):
     versions_by_role: dict[str, UUID]
     gaps: tuple[str, ...] = ()
+
+
+class TaskRequirement(BaseModel, frozen=True):
+    """Capabilities one Task needs, and any Specialists the user has already rejected."""
+
+    task_id: UUID
+    required_capabilities: tuple[str, ...] = Field(min_length=1)
+    role: str | None = None
+    excluded_agent_version_ids: tuple[UUID, ...] = ()
+
+
+class RosterCandidate(BaseModel, frozen=True):
+    """An installed, enabled Agent version considered for capability-based recruitment."""
+
+    agent_version_id: UUID
+    role: str
+    capabilities: tuple[str, ...] = ()
+    model_tier: Literal["fast", "default", "deep"] = "default"
+    created_at: datetime
+    permissions: dict[str, JsonValue] = Field(default_factory=dict)
+    evaluation_passes: int = 0
+    evaluation_other: int = 0
+    display_name: str | None = None
+
+
+class TaskRosterEntry(BaseModel, frozen=True):
+    """The Specialist chosen for one Task, or the capabilities it leaves uncovered."""
+
+    task_id: UUID
+    agent_version_id: UUID | None = None
+    role: str | None = None
+    capabilities: tuple[str, ...] = ()
+    uncovered_capabilities: tuple[str, ...] = ()
+    permissions: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class TaskRosterProposal(BaseModel, frozen=True):
+    entries: tuple[TaskRosterEntry, ...]
+    gaps: tuple[str, ...] = ()
+
+
+class ApprovedTaskRoster(BaseModel, frozen=True):
+    entries: tuple[TaskRosterEntry, ...]
+    project_max_concurrency: int | None = Field(default=3, gt=0)
 
 
 class RosterVersion(BaseModel, frozen=True):
@@ -62,6 +107,9 @@ class TaskAssignmentContext(BaseModel, frozen=True):
     acceptance_criteria: tuple[str, ...] = ()
     write_paths: tuple[str, ...] = ()
     task_resources: dict[str, JsonValue] = Field(default_factory=dict)
+    required_capabilities: tuple[str, ...] = ()
+    suggested_workflow: str | None = None
+    approved_agent_version_id: UUID | None = None
 
 
 class Assignment(BaseModel, frozen=True):
@@ -131,7 +179,15 @@ class ResourceAdmission(Protocol):
 class MultiAgentManager(Protocol):
     async def propose_roster(self, plan: tuple[RoleRequirement, ...]) -> RosterProposal: ...
 
+    async def propose_task_roster(
+        self, plan: tuple[TaskRequirement, ...]
+    ) -> TaskRosterProposal: ...
+
     async def recruit(self, project_id: UUID, roster: ApprovedRoster) -> list[AgentInstanceRef]: ...
+
+    async def recruit_task_roster(
+        self, project_id: UUID, roster: ApprovedTaskRoster
+    ) -> list[AgentInstanceRef]: ...
 
     async def assign(self, task_id: UUID) -> Assignment: ...
 

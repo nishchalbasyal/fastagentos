@@ -1,0 +1,21 @@
+apiVersion: agentos/package/v1alpha2
+kind: Workflow
+name: verify-quality-task
+description: Default sequence for testing a change or reproducing and fixing a defect.
+applies_to: [testing]
+steps:
+  - id: understand
+    instruction: Read the Task, its acceptance criteria and the code under test.
+    report_progress: true
+  - id: reproduce
+    instruction: Write a failing test or reproduction that expresses the required behaviour.
+    report_progress: true
+  - id: cover
+    instruction: Add or update focused tests for the important paths and edge cases within the granted paths.
+    report_progress: true
+  - id: verify
+    instruction: Run the project's type check, lint and tests, and fix failures that belong to this Task.
+    checks: [typecheck, lint, test]
+    report_progress: true
+  - id: summarise
+    instruction: Report the tests added, the checks run and anything left open.

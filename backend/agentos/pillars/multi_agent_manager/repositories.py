@@ -23,6 +23,7 @@ from agentos.pillars.multi_agent_manager.interface import (
     Assignment,
     RecruitmentRequest,
     ResourceRequest,
+    RosterCandidate,
     RosterVersion,
     TaskAssignmentContext,
     VersionSource,
@@ -100,12 +101,17 @@ def _agent_origin(source: VersionSource) -> str:
     return "installed"
 
 
+def _normal_capabilities(definition: AgentDefinition) -> tuple[str, ...]:
+    return tuple(definition.capabilities) or (definition.role,)
+
+
 class AgentRepository:
     def __init__(self, *, event_bus: EventBus) -> None:
         self._event_bus = event_bus
 
     async def register_version(self, definition: AgentDefinition, source: VersionSource) -> UUID:
         skills = _skill_rows(definition)
+        capabilities = _normal_capabilities(definition)
         content_sha256 = _content_sha256(definition, skills)
         async with self._event_bus.transaction() as transaction:
             agent_result = await transaction.session.execute(
@@ -141,6 +147,9 @@ class AgentRepository:
             if existing is not None:
                 if existing.content_sha256 != content_sha256:
                     raise AgentVersionConflict("Agent version content is immutable")
+                existing_capabilities = tuple(existing.capabilities) or (agent.role,)
+                if existing_capabilities != capabilities:
+                    raise AgentVersionConflict("Agent version capabilities are immutable")
                 return existing.id
 
             version_id = new_id()
@@ -152,6 +161,7 @@ class AgentRepository:
                     instructions=definition.instructions,
                     definition=definition.definition,
                     permissions=definition.permissions,
+                    capabilities=list(capabilities),
                     content_sha256=content_sha256,
                     source=source.source,
                     package_installation_id=source.package_installation_id,
@@ -212,6 +222,72 @@ class AgentRepository:
                 for role, version_id, created_at in result.all()
             ]
 
+    async def roster_candidates(self) -> list[RosterCandidate]:
+        async with self._event_bus.transaction() as transaction:
+            result = await transaction.session.execute(
+                select(AgentRow, AgentVersionRow)
+                .join(AgentVersionRow, AgentVersionRow.agent_id == AgentRow.id)
+                .where(AgentRow.enabled.is_(True), AgentVersionRow.status == "active")
+                .order_by(AgentVersionRow.created_at.desc(), AgentVersionRow.id.asc())
+            )
+            rows = result.all()
+        history = await self._evaluation_history()
+        candidates: list[RosterCandidate] = []
+        for agent, version in rows:
+            model = version.definition.get("model")
+            tier = model.get("tier") if isinstance(model, dict) else None
+            if tier not in {"fast", "default", "deep"}:
+                tier = "default"
+            capabilities = tuple(version.capabilities) or (agent.role,)
+            passes, other = history.get(version.id, (0, 0))
+            candidates.append(
+                RosterCandidate(
+                    agent_version_id=version.id,
+                    role=agent.role,
+                    display_name=agent.display_name,
+                    capabilities=capabilities,
+                    model_tier=tier,
+                    created_at=version.created_at,
+                    permissions=_JSON_OBJECT.validate_python(version.permissions),
+                    evaluation_passes=passes,
+                    evaluation_other=other,
+                )
+            )
+        return candidates
+
+    async def _evaluation_history(self) -> dict[UUID, tuple[int, int]]:
+        """Count Feedback Agent verdicts per Agent version from the public event bus."""
+        assigned: dict[UUID, UUID] = {}
+        counts: dict[UUID, list[int]] = {}
+        after_id = 0
+        while True:
+            events = await self._event_bus.replay(after_id=after_id, limit=1000)
+            if not events:
+                break
+            for event in events:
+                after_id = event.id
+                if event.type == "workforce.agent.assigned" and event.task_id is not None:
+                    raw_version = event.payload.get("agent_version_id")
+                    if isinstance(raw_version, str):
+                        try:
+                            assigned[event.task_id] = UUID(raw_version)
+                        except ValueError:
+                            continue
+                elif event.type == "feedback.evaluation.completed" and event.task_id is not None:
+                    version_id = assigned.get(event.task_id)
+                    verdict = event.payload.get("verdict")
+                    if version_id is None or not isinstance(verdict, str):
+                        continue
+                    pass_count, other_count = counts.get(version_id, [0, 0])
+                    if verdict == "pass":
+                        pass_count += 1
+                    else:
+                        other_count += 1
+                    counts[version_id] = [pass_count, other_count]
+            if len(events) < 1000:
+                break
+        return {version_id: (pair[0], pair[1]) for version_id, pair in counts.items()}
+
     async def assignment_resources(self, role: str) -> tuple[UUID, dict[str, JsonValue]] | None:
         async with self._event_bus.transaction() as transaction:
             result = await transaction.session.execute(
@@ -229,6 +305,27 @@ class AgentRepository:
             if version_and_agent is None:
                 return None
             version, _agent = version_and_agent
+            resources = version.definition.get("resources")
+            if not isinstance(resources, dict):
+                raise ValueError("active Agent version has no resource declarations")
+            return version.id, _RESOURCE_DECLARATIONS.validate_python(resources)
+
+    async def version_resources(
+        self, agent_version_id: UUID
+    ) -> tuple[UUID, dict[str, JsonValue]] | None:
+        async with self._event_bus.transaction() as transaction:
+            result = await transaction.session.execute(
+                select(AgentVersionRow)
+                .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
+                .where(
+                    AgentVersionRow.id == agent_version_id,
+                    AgentVersionRow.status == "active",
+                    AgentRow.enabled.is_(True),
+                )
+            )
+            version = result.scalar_one_or_none()
+            if version is None:
+                return None
             resources = version.definition.get("resources")
             if not isinstance(resources, dict):
                 raise ValueError("active Agent version has no resource declarations")
@@ -275,7 +372,6 @@ class AgentRepository:
                     AgentInstanceRow.agent_version_id == agent_version_id,
                     AgentVersionRow.status == "active",
                     AgentRow.enabled.is_(True),
-                    AgentRow.role == context.role,
                 )
                 .order_by(AgentInstanceRow.created_at, AgentInstanceRow.id)
                 .with_for_update(of=AgentInstanceRow, skip_locked=True)
@@ -356,7 +452,6 @@ class AgentRepository:
                     AgentInstanceRow.id == instance_id,
                     AgentInstanceRow.project_id == context.project_id,
                     AgentInstanceRow.status == "working",
-                    AgentRow.role == context.role,
                 )
                 .with_for_update(of=AgentInstanceRow)
             )
@@ -403,6 +498,7 @@ class AgentRepository:
                 definition=_JSON_OBJECT.validate_python(version.definition),
                 permissions=_JSON_OBJECT.validate_python(version.permissions),
                 description=agent.description,
+                capabilities=tuple(version.capabilities) or (agent.role,),
                 skills=tuple(
                     {
                         "name": skill.name,
@@ -421,6 +517,61 @@ class AgentRepository:
                     package_installation_id=version.package_installation_id,
                 ),
             )
+
+    async def recruit_versions(
+        self, project_id: UUID, requests: tuple[tuple[UUID, int], ...]
+    ) -> list[AgentInstanceRef]:
+        instances: list[AgentInstanceRef] = []
+        async with self._event_bus.transaction() as transaction:
+            for agent_version_id, count in requests:
+                result = await transaction.session.execute(
+                    select(AgentVersionRow, AgentRow)
+                    .join(AgentRow, AgentRow.id == AgentVersionRow.agent_id)
+                    .where(
+                        AgentVersionRow.id == agent_version_id,
+                        AgentVersionRow.status == "active",
+                        AgentRow.enabled.is_(True),
+                    )
+                    .with_for_update()
+                )
+                version_and_agent = result.one_or_none()
+                if version_and_agent is None:
+                    raise UnknownAgentVersion(
+                        "recruitment requires an enabled Agent and active Agent version"
+                    )
+                version, agent = version_and_agent
+                for _ in range(count):
+                    instance_id = new_id()
+                    transaction.session.add(
+                        AgentInstanceRow(
+                            id=instance_id,
+                            project_id=project_id,
+                            agent_version_id=version.id,
+                            display_name=agent.display_name,
+                            status="idle",
+                        )
+                    )
+                    await transaction.session.flush()
+                    instances.append(
+                        AgentInstanceRef(
+                            id=instance_id,
+                            project_id=project_id,
+                            agent_version_id=version.id,
+                            display_name=agent.display_name,
+                            role=agent.role,
+                            status="idle",
+                        )
+                    )
+                    await transaction.record(
+                        Event(
+                            type="workforce.agent.recruited",
+                            actor="multi_agent_manager",
+                            project_id=project_id,
+                            agent_instance_id=instance_id,
+                            payload={"agent_version_id": str(version.id)},
+                        )
+                    )
+        return instances
 
     async def recruit(
         self, project_id: UUID, requests: tuple[RecruitmentRequest, ...]

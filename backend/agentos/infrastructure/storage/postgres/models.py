@@ -316,6 +316,9 @@ class AgentVersionRow(Base):
     instructions: Mapped[str] = mapped_column(Text, nullable=False)
     definition: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
     permissions: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    capabilities: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
     content_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
     source: Mapped[str] = mapped_column(Text, nullable=False)
     package_installation_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -508,4 +511,206 @@ class HumanFeedbackRow(Base):
     comment: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+# --- M2.6 Master Agent ---
+
+
+class DiscoveryQuestionRow(Base):
+    __tablename__ = "discovery_questions"
+    __table_args__ = (
+        CheckConstraint("ordinal >= 1", name="ordinal"),
+        CheckConstraint("answer IS NULL OR skipped_at IS NULL", name="answer_or_skip"),
+        CheckConstraint("(answer IS NULL) = (answered_at IS NULL)", name="answered_at"),
+        UniqueConstraint("project_id", "ordinal", name="uq_discovery_questions_project_id_ordinal"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    ordinal: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str | None] = mapped_column(Text)
+    answer: Mapped[str | None] = mapped_column(Text)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    skipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ProjectPlanRow(Base):
+    __tablename__ = "project_plans"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('proposed', 'approved', 'rejected', 'superseded')", name="status"
+        ),
+        CheckConstraint("budget_estimate_usd >= 0", name="budget_estimate_non_negative"),
+        UniqueConstraint("project_id", "version", name="uq_project_plans_project_version"),
+        Index(
+            "ix_project_plans_project_id_approved",
+            "project_id",
+            unique=True,
+            postgresql_where=text("status = 'approved'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'proposed'"))
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    plan: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    roster: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    budget_estimate_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    flagged_capabilities: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
+    created_by_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("sessions.id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    workforce_recruited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    repository_prepared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class MilestoneRow(Base):
+    __tablename__ = "milestones"
+    __table_args__ = (
+        CheckConstraint("ordinal >= 1", name="ordinal"),
+        UniqueConstraint("plan_id", "ordinal", name="uq_milestones_plan_id_ordinal"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("project_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    ordinal: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+
+
+class TaskRow(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'ready', 'running', 'in_review', 'needs_changes', "
+            "'awaiting_approval', 'blocked', 'done', 'failed', 'cancelled')",
+            name="status",
+        ),
+        CheckConstraint("priority BETWEEN 0 AND 100", name="priority"),
+        CheckConstraint(
+            "jsonb_array_length(acceptance_criteria) > 0", name="acceptance_criteria_non_empty"
+        ),
+        CheckConstraint("review_cycles >= 0", name="review_cycles_non_negative"),
+        CheckConstraint("max_review_cycles >= 0", name="max_review_cycles_non_negative"),
+        CheckConstraint("conflict_count >= 0", name="conflict_count_non_negative"),
+        CheckConstraint("attempt >= 0", name="attempt_non_negative"),
+        CheckConstraint("estimated_cost_usd >= 0", name="estimated_cost_non_negative"),
+        CheckConstraint(
+            "status <> 'blocked' OR blocked_reason IS NOT NULL", name="blocked_reason_required"
+        ),
+        UniqueConstraint("project_id", "key", name="uq_tasks_project_key"),
+        Index(
+            "ix_tasks_project_status_priority_ready_at",
+            "project_id",
+            "status",
+            desc("priority"),
+            "ready_at",
+        ),
+        Index(
+            "ix_tasks_needs_you",
+            "project_id",
+            postgresql_where=text("status IN ('blocked', 'awaiting_approval')"),
+        ),
+        Index(
+            "ix_tasks_agent_instance_id",
+            "agent_instance_id",
+            postgresql_where=text("agent_instance_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("project_plans.id", ondelete="RESTRICT"), nullable=False
+    )
+    milestone_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("milestones.id", ondelete="SET NULL")
+    )
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    required_capabilities: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
+    suggested_workflow: Mapped[str | None] = mapped_column(Text)
+    reviewer_capability: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
+    blocked_reason: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text("50"))
+    acceptance_criteria: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    write_paths: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    resource_request: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    estimated_cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, server_default=text("0")
+    )
+    review_cycles: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("0")
+    )
+    max_review_cycles: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("3")
+    )
+    conflict_count: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("0")
+    )
+    attempt: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text("0"))
+    agent_instance_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("agent_instances.id", ondelete="SET NULL")
+    )
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL")
+    )
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("sessions.id", ondelete="SET NULL")
+    )
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_findings: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class TaskDependencyRow(Base):
+    __tablename__ = "task_dependencies"
+    __table_args__ = (
+        CheckConstraint("task_id <> depends_on_task_id", name="not_self"),
+        Index("ix_task_dependencies_depends_on_task_id", "depends_on_task_id"),
+    )
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True
+    )
+    depends_on_task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True
     )

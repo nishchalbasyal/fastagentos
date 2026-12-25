@@ -85,41 +85,51 @@ Class **P**.
 | `question` | text | no | |
 | `rationale` | text | yes | why the Master Agent asks |
 | `answer` | text | yes | |
-| `answered_at` | timestamptz | yes | |
+| `answered_at` | timestamptz | yes | set exactly when `answer` is set |
+| `skipped_at` | timestamptz | yes | set when the user skips the question; never together with `answer` |
 | `created_at` | timestamptz | no | |
+
+Created by revision `0008` (M2.6, #62). A question is *open* (no answer, not skipped), *answered* or *skipped*; an answer may replace a skip, and the reverse, while the Project is in `discovery`.
+
+Checks: `ordinal >= 1`; `answer IS NULL OR skipped_at IS NULL`; `(answer IS NULL) = (answered_at IS NULL)`.
 
 Indexes: `UNIQUE (project_id, ordinal)`, which serves listing the questions in order.
 
 ### `project_plans`
 
-Class **P**. Versioned; rows are never updated after `approved`, except to set `superseded`.
+Class **P**. Versioned; rows are never updated after `approved`, except to set `superseded` and to stamp the two provisioning times once.
+
+Created by revision `0009` (M2.6, #63); the provisioning times by revision `0011`.
 
 | Column | Type | Null | Default / rule |
 |---|---|---|---|
 | `id` | uuid | no | PK |
 | `project_id` | uuid | no | FK → projects ON DELETE CASCADE |
 | `version` | int | no | 1, 2, … |
-| `status` | text | no | CHECK in `proposed, approved, rejected, superseded` |
+| `status` | text | no | `proposed`; CHECK in `proposed, approved, rejected, superseded` |
 | `summary` | text | no | |
 | `plan` | jsonb | no | the validated `PlanDraft` snapshot |
-| `roster` | jsonb | yes | the roster approved with the plan |
-| `budget_estimate_usd` | numeric(12,6) | no | |
+| `roster` | jsonb | yes | the roster (with its version) approved with the plan |
+| `budget_estimate_usd` | numeric(12,6) | no | CHECK >= 0 |
+| `flagged_capabilities` | text[] | no | `'{}'`; unknown capability tags retained and flagged |
 | `created_by_session_id` | uuid | yes | FK → sessions ON DELETE SET NULL |
 | `decided_at` | timestamptz | yes | |
 | `decision_note` | text | yes | |
+| `workforce_recruited_at` | timestamptz | yes | set when the approved roster's Specialists were recruited; `NULL` means `tick()` retries it |
+| `repository_prepared_at` | timestamptz | yes | set when the Repo Manager prepared the integration branch; `NULL` means `tick()` retries it |
 | `created_at` | timestamptz | no | |
 
 Indexes: `UNIQUE (project_id, version)`; **partial unique** `(project_id) WHERE status = 'approved'`, which enforces exactly one approved plan per project.
 
 ### `milestones`
 
-Class **P**.
+Class **P**. Created by revision `0009`.
 
 | Column | Type | Null | Default / rule |
 |---|---|---|---|
 | `id` | uuid | no | PK |
 | `plan_id` | uuid | no | FK → project_plans ON DELETE CASCADE |
-| `ordinal` | smallint | no | |
+| `ordinal` | smallint | no | CHECK >= 1 |
 | `title` | text | no | |
 | `description` | text | yes | |
 
@@ -127,7 +137,7 @@ Indexes: `UNIQUE (plan_id, ordinal)`.
 
 ### `tasks`
 
-Class **P**. The durable work queue.
+Class **P**. The durable work queue. Created by revision `0009`.
 
 | Column | Type | Null | Default / rule |
 |---|---|---|---|
@@ -138,16 +148,25 @@ Class **P**. The durable work queue.
 | `key` | text | no | plan-local key, e.g. `T-12` |
 | `title`, `description` | text | no / yes | |
 | `role` | text | no | role slug, e.g. `frontend-developer` |
+| `required_capabilities` | text[] | no | `'{}'`; Capability tags from the Plan |
+| `suggested_workflow` | text | yes | workflow name suggested by the Plan |
+| `reviewer_capability` | text | yes | Capability for reviewing the result |
 | `status` | text | no | `pending`; CHECK in `pending, ready, running, in_review, needs_changes, awaiting_approval, blocked, done, failed, cancelled` |
 | `blocked_reason` | text | yes | required when `status = 'blocked'` (CHECK) |
 | `priority` | smallint | no | `50`; CHECK 0–100 |
 | `acceptance_criteria` | jsonb | no | CHECK `jsonb_array_length(acceptance_criteria) > 0` |
 | `write_paths` | text[] | no | repository-relative |
-| `resource_request` | jsonb | no | a `ResourceRequest` |
-| `review_cycles` | smallint | no | `0` |
-| `max_review_cycles` | smallint | no | `3` |
+| `resource_request` | jsonb | no | the Task's resource estimate (`{}` when undeclared) |
+| `estimated_cost_usd` | numeric(12,6) | no | `0`; CHECK >= 0 |
+| `review_cycles` | smallint | no | `0`; CHECK >= 0 |
+| `max_review_cycles` | smallint | no | `3`; CHECK >= 0 |
+| `conflict_count` | smallint | no | `0`; CHECK >= 0 |
+| `attempt` | smallint | no | `0`; CHECK >= 0 |
 | `agent_instance_id` | uuid | yes | FK → agent_instances ON DELETE SET NULL (current owner) |
+| `workspace_id` | uuid | yes | FK → workspaces ON DELETE SET NULL |
+| `session_id` | uuid | yes | FK → sessions ON DELETE SET NULL |
 | `ready_at`, `started_at`, `completed_at` | timestamptz | yes | |
+| `review_findings` | text[] | no | `'{}'`; the previous attempt's findings, given to the next attempt (revision `0011`) |
 | `created_at`, `updated_at` | timestamptz | no | |
 
 Indexes:
@@ -156,9 +175,11 @@ Indexes:
 - Partial `(project_id) WHERE status IN ('blocked','awaiting_approval')`: serves the dashboard's "needs you" list.
 - `(agent_instance_id) WHERE agent_instance_id IS NOT NULL`: serves "who owns what".
 
+Cross-owner foreign keys from ADR 0013 (`sessions.task_id`, `workspaces.task_id`, `evaluations.task_id`, and restoring `workspaces.task_id NOT NULL`) remain deferred: existing Session, Repo and Feedback integration fixtures insert placeholder task ids at head, so adding the links here needs those fixtures updated with the links.
+
 ### `task_dependencies`
 
-Class **P**.
+Class **P**. Created by revision `0009`.
 
 | Column | Type | Null | Default / rule |
 |---|---|---|---|
@@ -199,6 +220,7 @@ Class **S**. **Immutable**: a trigger rejects any UPDATE that changes a column o
 | `instructions` | text | no | the system prompt body |
 | `definition` | jsonb | no | the normalised `agent.yaml` (model preference, tools, workflows, default resources) |
 | `permissions` | jsonb | no | the normalised `permissions.yaml` |
+| `capabilities` | text[] | no | `'{}'`; v1alpha2 Capability tags, or `[role]` for v1alpha1 (revision `0010` backfilled existing rows from their Agent's role) |
 | `content_sha256` | char(64) | no | hash of the canonical definition, instructions and skills |
 | `source` | text | no | CHECK in `builtin, improvement, package, manual` |
 | `package_installation_id` | uuid | yes | FK → package_installations ON DELETE SET NULL |

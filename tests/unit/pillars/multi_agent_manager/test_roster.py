@@ -14,6 +14,7 @@ from agentos.pillars.multi_agent_manager.interface import (
     RecruitmentRequest,
     ResourceRequest,
     RoleRequirement,
+    RosterCandidate,
     RosterProposal,
     RosterVersion,
     TaskAssignmentContext,
@@ -93,6 +94,19 @@ class _Repository:
                 )
                 self.recruitment_events.append((project_id, instance_id))
         return instances
+
+    async def roster_candidates(self) -> list[RosterCandidate]:
+        raise AssertionError("this test does not use capability recruitment")
+
+    async def recruit_versions(
+        self, project_id: UUID, requests: tuple[tuple[UUID, int], ...]
+    ) -> list[AgentInstanceRef]:
+        raise AssertionError("this test does not use capability recruitment")
+
+    async def version_resources(
+        self, agent_version_id: UUID
+    ) -> tuple[UUID, dict[str, JsonValue]] | None:
+        raise AssertionError("this test does not use capability recruitment")
 
     async def assignment_resources(self, role: str) -> tuple[UUID, dict[str, JsonValue]] | None:
         raise AssertionError("roster operations do not assign Tasks")

@@ -134,3 +134,13 @@
 
 - #58 = a55a4dd on `task/m2.5.1`. First round at ff63460 was FIX (sort order, provider check, blank provider names); fixed in a55a4dd. Built by OpenCode, reviewed by Claude. `scripts/check.sh`: 712 passed, 1 skipped, 39 warnings in 73.54s (0:01:13).
 - Not verified: the opt-in real-model test.
+
+## 2026-12-25: M2.6 (#62–#66) and M2.6s (#67) accepted
+
+- #67 = 5f90b72 on `task/m2.6s`, built by OpenCode, reviewed by Claude: ACCEPTED (716 passed, 1 skipped). The recruiter criterion was checked by hand against #64's ranking: each package is picked for its own capabilities.
+- #62–#66 on `task/m2.6`, built by Claude (#62) and OpenCode (#63–#66), reviewed by Claude at ac4dcdf: FIX. Three findings: concurrent `tick()` could dispatch a Task twice and overwrite an `on_event` block; a failed recruitment or repository preparation after approval left the Project stuck in `executing`; review findings never reached the next attempt.
+- Fixed by Claude in fef228e and 9e5bf5e (migration `0011`), at the owner's request because no other worker was available. **The fixes were not reviewed independently.**
+- Merged for one PR as 44e31c9. `scripts/check.sh` on that tree: 911 passed, 2 skipped, 39 warnings in 82.30s (0:01:22).
+- Owner accepted changes outside the allowed files: `repo_manager/manager.py` and its test (#66), `tests/integration/test_migrations.py` (#62, #63).
+- Not verified: the opt-in real-model tests. #62 was not reviewed by a worker other than Claude.
+- Left open: discovery and planning Session costs are not counted in `spent_usd`; `tick()` waits for each Session in turn (revisit for M2.7); a Worktree created before a failed Session start stays active; ADR 0013 cross-owner Task links stay deferred.

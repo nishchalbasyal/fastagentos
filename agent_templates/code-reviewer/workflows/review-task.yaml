@@ -1,0 +1,18 @@
+apiVersion: agentos/package/v1alpha2
+kind: Workflow
+name: review-task
+description: Default sequence for reviewing a change against its Task and acceptance criteria.
+applies_to: [code-review]
+steps:
+  - id: understand
+    instruction: Read the Task, its acceptance criteria and the change under review.
+    report_progress: true
+  - id: inspect
+    instruction: Inspect the changed code and its surrounding context for correctness, edge cases, security and performance risks.
+    report_progress: true
+  - id: verify
+    instruction: Run the project's lint and tests when useful to confirm or rule out suspected problems.
+    checks: [lint, test]
+    report_progress: true
+  - id: report
+    instruction: Report findings ordered by severity with file, problem and expected behaviour, and state what you verified.

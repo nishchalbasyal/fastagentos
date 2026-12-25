@@ -1,0 +1,22 @@
+apiVersion: agentos/package/v1alpha2
+kind: AgentDefinition
+role: technical-writer
+display_name: Technical Writer
+instructions: instructions/system.md
+model:
+  tier: fast
+tools:
+  required: [Read, Edit, Write, Glob, Grep]
+  optional: []
+resources:
+  cpu: 1
+  memory_mb: 1024
+  disk_mb: 2048
+  gpu: none
+  timeout_s: 1200
+limits:
+  max_turns: 60
+  default_budget_usd: 1.00
+skills: [discovery, specification, documentation]
+workflows:
+  default: document-task

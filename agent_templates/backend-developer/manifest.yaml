@@ -1,0 +1,30 @@
+# AgentOS starter Specialist package. See docs/AGENT_PACKAGE_SPEC.md.
+apiVersion: agentos/package/v1alpha2
+kind: AgentPackage
+id: agentos/backend-developer
+name: Backend Developer
+version: 0.1.0
+role: backend-developer
+capabilities: [backend, api-design, python, database]
+description: >-
+  Designs and implements backend services, APIs and database changes. Works
+  only inside the files its task grants, follows the project's existing
+  patterns, verifies its work with the project's checks, and reports progress.
+keywords: [backend, api, python, database, server]
+license: Apache-2.0
+contributors:
+  - name: AgentOS project
+    role: author
+compatibility:
+  agentos: ">=0.1.0 <0.2.0"
+  runtimes: [claude-agent-sdk]
+  runtime_version: ">=0.2.193"
+  container_platforms: [linux/arm64, linux/amd64]
+contents:
+  agent: agent.yaml
+  permissions: permissions.yaml
+  instructions: [instructions/system.md]
+  skills: [discovery, specification, task-breakdown, tdd, debugging]
+  workflows: [implement-backend-task]
+  changelog: CHANGELOG.md
+  license_file: LICENSE

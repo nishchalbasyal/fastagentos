@@ -1,0 +1,22 @@
+apiVersion: agentos/package/v1alpha2
+kind: AgentDefinition
+role: qa-engineer
+display_name: QA Engineer
+instructions: instructions/system.md
+model:
+  tier: default
+tools:
+  required: [Read, Edit, Write, Glob, Grep, Bash]
+  optional: []
+resources:
+  cpu: 1
+  memory_mb: 2048
+  disk_mb: 5120
+  gpu: none
+  timeout_s: 1800
+limits:
+  max_turns: 80
+  default_budget_usd: 2.00
+skills: [tdd, debugging]
+workflows:
+  default: verify-quality-task

@@ -1,0 +1,21 @@
+apiVersion: agentos/package/v1alpha2
+kind: Workflow
+name: implement-backend-task
+description: Default sequence for implementing a backend, API or database task.
+applies_to: [backend, api-design]
+steps:
+  - id: understand
+    instruction: Read the Task, its acceptance criteria and the code it touches.
+    report_progress: true
+  - id: specify
+    instruction: List the files you will change within the granted paths and how each acceptance criterion will be met.
+    report_progress: true
+  - id: implement
+    instruction: Make the focused changes using the project's established patterns.
+    report_progress: true
+  - id: verify
+    instruction: Run the project's type check, lint and tests, and fix failures you caused.
+    checks: [typecheck, lint, test]
+    report_progress: true
+  - id: summarise
+    instruction: Report what changed, how it was verified and anything left open.
